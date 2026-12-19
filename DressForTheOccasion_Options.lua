@@ -696,7 +696,7 @@ local function EnsurePickerRow(mapID)
         end
         return lines
     end, function()
-        return name
+        return GetZoneDisplayName(mapID)
     end)
 
     pickerRows[mapID] = row
