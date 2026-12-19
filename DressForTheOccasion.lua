@@ -1,0 +1,792 @@
+-- DressForTheOccasion: reminds you to equip location-specific gear when you
+-- enter a zone that wants it, on WoW Forever (1.60.1).
+--
+-- The addon scans bags and worn equipment for usable, equippable gear, lets
+-- you attach zones to items through the /dfto panel ("wear the Argent Dawn
+-- Commission in Stratholme"), and raises a large reminder banner at the top
+-- of the screen when you enter or spawn into a configured zone without that
+-- item equipped.
+--
+-- It never equips anything itself: equip flows are protected and would taint
+-- the combat sequence, so the addon only reminds. Configuration lives in
+-- DressForTheOccasionDB (SavedVariablesPerCharacter, because gear is per
+-- character) and is edited through the panel in
+-- DressForTheOccasion_Options.lua.
+
+-- === Configuration ==========================================================
+-- FORGOTTEN_OUTFIT_SAY_CHANCE: the chance (0 to 1) that entering combat in a
+-- zone with a reminder item you are not wearing produces the silly say line
+-- ("I'm so silly! I forgot to dress for the occasion! ..."). 0 disables the
+-- feature entirely, the same as a false switch would.
+local FORGOTTEN_OUTFIT_SAY_CHANCE = 0.10
+-- ============================================================================
+
+local addonChatTag = "|cff00ffffDressForTheOccasion|r"
+
+-- The addon's shared namespace: the options file registers onto the event
+-- frame and installs TogglePanel through it. This is the addon's only global.
+DressForTheOccasion = DressForTheOccasion or {}
+
+-- The user's configuration, assigned by InitializeConfig on ADDON_LOADED
+-- (SavedVariables are only guaranteed loaded then). Shape:
+--   DressForTheOccasionDB = {
+--       configVersion = 1,       -- bump when a config migration is needed
+--       enabled       = true,    -- master switch: banner and the say
+--       bannerEnabled = true,    -- show the zone-reminder banner
+--       items = {
+--           [itemID] = {
+--               name     = string, -- client-reported item name
+--               link     = string, -- hyperlink, for banner colouring
+--               icon     = number, -- texture file ID
+--               zones    = { [mapID] = true },
+--               lastSeen = number, -- unix time of the latest sighting
+--           },
+--       },
+--       zoneCache = { [mapID] = "Zone Name" }, -- picker list + name fallback
+--       ui = {
+--           expanded = {},     -- [itemID] = true: panel row left expanded
+--       },
+--   }
+local configDB = nil
+
+local function InitializeConfig()
+    if DressForTheOccasionDB == nil then
+        DressForTheOccasionDB = {}
+    end
+    local config = DressForTheOccasionDB
+    if config.configVersion == nil then
+        config.configVersion = 1
+    end
+    if config.enabled == nil then
+        config.enabled = true
+    end
+    if config.bannerEnabled == nil then
+        config.bannerEnabled = true
+    end
+    if config.items == nil then
+        config.items = {}
+    end
+    if config.zoneCache == nil then
+        config.zoneCache = {}
+    end
+    if config.ui == nil then
+        config.ui = {}
+    end
+    if config.ui.expanded == nil then
+        config.ui.expanded = {}
+    end
+    configDB = config
+end
+
+-- ---------------------------------------------------------------------------
+-- Gear scanning
+-- ---------------------------------------------------------------------------
+
+-- Inventory types that are technically equippable but are not gear a player
+-- would be reminded to wear: bags and quivers equip into bag slots, and
+-- anything marked non-equip has no equipment slot at all. Every other
+-- non-empty inventory type counts as gear.
+local nonGearInventoryTypes = {
+    INVTYPE_BAG = true,
+    INVTYPE_QUIVER = true,
+    INVTYPE_NON_EQUIP = true,
+}
+
+-- Numeric item class/subclass values as returned by C_Item.GetItemInfo
+-- (stable API numbers; the LE_ constants are not guaranteed on this client).
+local ITEM_CLASS_ARMOR = 4
+local ARMOR_SUBCLASS_CLOTH = 1
+local ARMOR_SUBCLASS_LEATHER = 2
+local ARMOR_SUBCLASS_MAIL = 3
+local ARMOR_SUBCLASS_PLATE = 4
+local ARMOR_SUBCLASS_SHIELD = 6
+
+-- Vanilla armour rules are one-way: a class wears its own armour type and
+-- every lighter one, so the class cap is all that matters. Classes outside
+-- this table fall through to permissive, which keeps the list complete if
+-- Forever ever adds a class.
+local armorCapByClass = {
+    WARRIOR = ARMOR_SUBCLASS_PLATE,
+    PALADIN = ARMOR_SUBCLASS_PLATE,
+    DEATHKNIGHT = ARMOR_SUBCLASS_PLATE,
+    SHAMAN = ARMOR_SUBCLASS_MAIL,
+    HUNTER = ARMOR_SUBCLASS_MAIL,
+    DRUID = ARMOR_SUBCLASS_LEATHER,
+    ROGUE = ARMOR_SUBCLASS_LEATHER,
+    MONK = ARMOR_SUBCLASS_LEATHER,
+    PRIEST = ARMOR_SUBCLASS_CLOTH,
+    MAGE = ARMOR_SUBCLASS_CLOTH,
+    WARLOCK = ARMOR_SUBCLASS_CLOTH,
+    EVOKER = ARMOR_SUBCLASS_CLOTH,
+}
+
+local shieldClasses = {
+    WARRIOR = true,
+    PALADIN = true,
+    SHAMAN = true,
+}
+
+local playerClassToken = nil
+
+local function GetPlayerClassToken()
+    if playerClassToken == nil then
+        -- select(2, UnitClass) is the locale-independent class token.
+        playerClassToken = select(2, UnitClass("player"))
+    end
+    return playerClassToken
+end
+
+-- Bag indexes, built once. Every container that could hold gear (backpack,
+-- equipped bags, reagent bag, and the keyring when this client defines its
+-- Enum.BagIndex member), each validated with GetContainerNumSlots so a
+-- missing or empty container is skipped instead of erroring.
+-- Feature-detected instead of assumed: bag layouts must never be assumed.
+local scanBagIndexes = nil
+
+local function BuildBagIndexList()
+    local scan = {}
+    for bag = BACKPACK_CONTAINER, NUM_BAG_SLOTS do
+        table.insert(scan, bag)
+    end
+    local bagIndex = Enum ~= nil and Enum.BagIndex or nil
+    if bagIndex ~= nil then
+        if bagIndex.ReagentBag ~= nil and C_Container.GetContainerNumSlots(bagIndex.ReagentBag) > 0 then
+            table.insert(scan, bagIndex.ReagentBag)
+        end
+        if bagIndex.Keyring ~= nil and C_Container.GetContainerNumSlots(bagIndex.Keyring) > 0 then
+            table.insert(scan, bagIndex.Keyring)
+        end
+    end
+    scanBagIndexes = scan
+end
+
+local function GetScanBagIndexes()
+    if scanBagIndexes == nil then
+        BuildBagIndexList()
+    end
+    return scanBagIndexes
+end
+
+-- Items whose client data was not cached at scan time. They are re-checked
+-- when ITEM_DATA_LOAD_RESULT fires for them, or on the next scan.
+local pendingItemData = {}
+
+-- [itemID] = true for every item currently worn. Refreshed by scans and
+-- equipment changes; the banner and the say both read it.
+local equippedItemIDs = {}
+
+-- Record one seen item if it is usable, equippable gear. Returns nothing;
+-- items whose data is not cached yet are parked in pendingItemData instead.
+-- Weapon and jewellery class restrictions are not exposed by GetItemInfo,
+-- so those are accepted broadly: a rare false positive in the gear list is
+-- preferable to missing a reminder.
+local function RecordGearItem(itemID)
+    if itemID == nil or itemID <= 0 or configDB == nil then
+        return
+    end
+
+    local name, link, _, _, requiredLevel, _, _, _, equipSlot, texture,
+        _, classID, subclassID = C_Item.GetItemInfo(itemID)
+    if name == nil then
+        -- Client has not loaded this item's data yet: ask for it and retry
+        -- when the load resolves or at the next scan.
+        if not pendingItemData[itemID]
+            and C_Item.RequestLoadItemDataByID ~= nil then
+            pendingItemData[itemID] = true
+            C_Item.RequestLoadItemDataByID(itemID)
+        end
+        return
+    end
+    pendingItemData[itemID] = nil
+
+    local isUsable = true
+    if equipSlot == nil or equipSlot == "" or nonGearInventoryTypes[equipSlot] then
+        isUsable = false
+    elseif requiredLevel ~= nil and requiredLevel > (UnitLevel("player") or 0) then
+        isUsable = false
+    elseif classID == ITEM_CLASS_ARMOR and subclassID ~= nil then
+        if subclassID == ARMOR_SUBCLASS_SHIELD then
+            isUsable = shieldClasses[GetPlayerClassToken()] == true
+        elseif subclassID >= ARMOR_SUBCLASS_CLOTH
+            and subclassID <= ARMOR_SUBCLASS_PLATE
+            and armorCapByClass[GetPlayerClassToken()] ~= nil then
+            isUsable = subclassID <= armorCapByClass[GetPlayerClassToken()]
+        end
+        -- Cosmetic/generic armour (cloaks, shirts, tabards, off-frames) has
+        -- no class rule and stays usable.
+    end
+    if not isUsable then
+        return
+    end
+
+    local entry = configDB.items[itemID]
+    if entry == nil then
+        entry = { name = name, zones = {}, lastSeen = time() }
+        configDB.items[itemID] = entry
+    else
+        entry.lastSeen = time()
+    end
+    -- Fill display data once; later sightings keep what is already stored.
+    if entry.link == nil then
+        entry.link = link
+    end
+    if entry.icon == nil and texture ~= nil and texture > 0 then
+        entry.icon = texture
+    end
+end
+
+-- Rebuild the equipped-item set from the 19 worn equipment slots.
+local function RefreshEquippedSet()
+    for itemID in pairs(equippedItemIDs) do
+        equippedItemIDs[itemID] = nil
+    end
+    for slot = (INVSLOT_FIRST_EQUIPPED or 1), (INVSLOT_LAST_EQUIPPED or 19) do
+        local itemID = GetInventoryItemID("player", slot)
+        if itemID ~= nil and itemID > 0 then
+            equippedItemIDs[itemID] = true
+        end
+    end
+end
+
+-- One full sweep: every worn equipment slot (always gear) and every bag
+-- slot. Scans stay silent; they only maintain the configuration's item list.
+local function ScanGear()
+    if configDB == nil then
+        return
+    end
+    for slot = (INVSLOT_FIRST_EQUIPPED or 1), (INVSLOT_LAST_EQUIPPED or 19) do
+        local itemID = GetInventoryItemID("player", slot)
+        if itemID ~= nil and itemID > 0 then
+            RecordGearItem(itemID)
+        end
+    end
+    for _, container in ipairs(GetScanBagIndexes()) do
+        local numSlots = C_Container.GetContainerNumSlots(container)
+        for slot = 1, numSlots do
+            local itemInfo = C_Container.GetContainerItemInfo(container, slot)
+            if itemInfo ~= nil and itemInfo.itemID ~= nil then
+                RecordGearItem(itemInfo.itemID)
+            end
+        end
+    end
+    RefreshEquippedSet()
+end
+
+-- ---------------------------------------------------------------------------
+-- Zone state
+-- ---------------------------------------------------------------------------
+
+-- The player's current zone, refreshed by UpdateCurrentZone. mapID comes
+-- from the client's best map for the player; the names keep working when the
+-- best map is missing or too coarse (a continent while inside a dungeon).
+local currentZoneMapID = nil
+local currentZoneName = nil
+local rawZoneName = nil
+
+local function UpdateCurrentZone()
+    rawZoneName = GetRealZoneText() or ""
+    local mapID = nil
+    if C_Map ~= nil and C_Map.GetBestMapForUnit ~= nil then
+        mapID = C_Map.GetBestMapForUnit("player")
+    end
+    if mapID ~= nil and C_Map.GetMapInfo ~= nil then
+        local info = C_Map.GetMapInfo(mapID)
+        if info ~= nil and info.name ~= nil and info.name ~= "" then
+            currentZoneMapID = mapID
+            currentZoneName = info.name
+            return
+        end
+    end
+    currentZoneMapID = nil
+    currentZoneName = rawZoneName ~= "" and rawZoneName or nil
+end
+
+-- Items configured for the current zone that the character is not wearing.
+-- Matches by resolved map ID first, then by zone name against the cached
+-- zone list, so a configured zone still matches while the client has no best
+-- map for the player or reports a phased variant with a different map ID.
+local function GetMissingReminderItems()
+    local missing = {}
+    if configDB == nil then
+        return missing
+    end
+    if currentZoneMapID == nil
+        and (currentZoneName == nil or currentZoneName == "")
+        and (rawZoneName == nil or rawZoneName == "") then
+        return missing
+    end
+
+    local nameKeys = {}
+    for _, zoneName in ipairs({ currentZoneName, rawZoneName }) do
+        if zoneName ~= nil and zoneName ~= "" then
+            nameKeys[string.lower(zoneName)] = true
+        end
+    end
+
+    for itemID, entry in pairs(configDB.items) do
+        local assigned = false
+        if currentZoneMapID ~= nil and entry.zones[currentZoneMapID] then
+            assigned = true
+        else
+            for mapID in pairs(entry.zones) do
+                local cachedName = configDB.zoneCache[mapID]
+                if cachedName ~= nil and nameKeys[string.lower(cachedName)] then
+                    assigned = true
+                    break
+                end
+            end
+        end
+        if assigned and not equippedItemIDs[itemID] then
+            table.insert(missing, entry)
+        end
+    end
+
+    table.sort(missing, function(left, right)
+        local leftName = left.name or ""
+        local rightName = right.name or ""
+        return leftName < rightName
+    end)
+    return missing
+end
+
+-- ---------------------------------------------------------------------------
+-- Zone enumeration
+-- ---------------------------------------------------------------------------
+
+-- Walk the world map tree and record every zone and dungeon name into the
+-- config's zone cache, merging over what earlier sessions collected (never
+-- clearing, so a map that leaves the tree keeps working). Roots: 947 is the
+-- Azeroth world map, 946 the cosmic map that holds it; the visited guard
+-- makes the second walk a no-op for anything under the first.
+local function EnumerateZonesIntoCache()
+    if configDB == nil or C_Map == nil or C_Map.GetMapChildrenInfo == nil then
+        return
+    end
+    local cache = configDB.zoneCache
+    local UIMAP_TYPE_ZONE = (Enum ~= nil and Enum.UIMapType ~= nil
+        and Enum.UIMapType.Zone) or 3
+    local UIMAP_TYPE_DUNGEON = (Enum ~= nil and Enum.UIMapType ~= nil
+        and Enum.UIMapType.Dungeon) or 4
+
+    local visited = {}
+    local function RecordChild(info)
+        if info.mapID == nil or info.name == nil or info.name == "" then
+            return
+        end
+        if info.mapType == UIMAP_TYPE_ZONE or info.mapType == UIMAP_TYPE_DUNGEON then
+            cache[info.mapID] = info.name
+        end
+    end
+
+    local function Visit(mapID)
+        if visited[mapID] then
+            return
+        end
+        visited[mapID] = true
+        local ok, children = pcall(C_Map.GetMapChildrenInfo, mapID)
+        if not ok or children == nil then
+            return
+        end
+        for _, child in ipairs(children) do
+            local childID = child ~= nil and child.mapID or nil
+            if childID ~= nil and not visited[childID] then
+                RecordChild(child)
+                Visit(childID)
+                -- Dungeon wings grouped with a map are sometimes not returned
+                -- as direct children; pull the whole group in explicitly.
+                if C_Map.GetMapGroupID ~= nil and C_Map.GetMapGroupMembersInfo ~= nil then
+                    local groupID = C_Map.GetMapGroupID(childID)
+                    if groupID ~= nil then
+                        local okGroup, members =
+                            pcall(C_Map.GetMapGroupMembersInfo, groupID)
+                        if okGroup and members ~= nil then
+                            for _, member in ipairs(members) do
+                                if member.mapID ~= nil
+                                    and not visited[member.mapID] then
+                                    RecordChild(member)
+                                    Visit(member.mapID)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    Visit(947)
+    Visit(946)
+end
+
+local enumeratedThisSession = false
+
+local function ScheduleZoneEnumeration()
+    -- Map data is only reliable once the world is up; a small delay avoids
+    -- enumerating a half-loaded tree. The cache persists in SavedVariables,
+    -- so a session that misses still leaves the previous session's list.
+    if enumeratedThisSession then
+        return
+    end
+    enumeratedThisSession = true
+    C_Timer.After(3, function()
+        EnumerateZonesIntoCache()
+        if next(configDB.zoneCache) == nil then
+            C_Timer.After(15, function()
+                if next(configDB.zoneCache) == nil then
+                    EnumerateZonesIntoCache()
+                end
+            end)
+        end
+    end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Reminder banner
+-- ---------------------------------------------------------------------------
+
+local bannerFrame = nil
+local bannerLines = {}
+local bannerGeneration = 0
+local bannerSignature = nil
+
+local BANNER_AUTO_HIDE_SECONDS = 15
+local BANNER_LINE_HEIGHT = 20
+
+local function HideBanner()
+    -- Bump the generation so a pending auto-hide no longer matches.
+    bannerGeneration = bannerGeneration + 1
+    bannerSignature = nil
+    if bannerFrame ~= nil then
+        bannerFrame:Hide()
+    end
+end
+
+local function BuildBanner()
+    -- Backdrops only exist on frames carrying the BackdropTemplate mixin on
+    -- this client family; a plain frame has no SetBackdrop to call.
+    local frame = CreateFrame("Frame", "DressForTheOccasionBanner",
+        UIParent, "BackdropTemplate")
+    frame:SetFrameStrata("FULLSCREEN_DIALOG")
+    frame:SetToplevel(true)
+    frame:SetClampedToScreen(true)
+    -- Clicks pass through the banner itself; only the close button takes
+    -- input, so the reminder never blocks play.
+    frame:EnableMouse(false)
+    frame:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 12,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    frame:SetBackdropColor(0.18, 0.02, 0.02, 0.88)
+    frame:SetBackdropBorderColor(0.85, 0.25, 0.15, 1)
+    frame:SetPoint("TOP", UIParent, "TOP", 0, -110)
+    frame:SetWidth(320)
+    frame:Hide()
+
+    local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetTextColor(1, 0.85, 0.4)
+    title:SetPoint("TOP", frame, "TOP", 0, -8)
+    frame.titleText = title
+
+    local closeButton = CreateFrame("Button", nil, frame,
+        "UIPanelCloseButton")
+    closeButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -2)
+    closeButton:SetScript("OnClick", function()
+        HideBanner()
+    end)
+
+    bannerFrame = frame
+end
+
+local function ShowBanner(missingEntries, zoneName)
+    if bannerFrame == nil then
+        BuildBanner()
+    end
+
+    -- Skip identical rebuilds so recurring evaluations do not restart the
+    -- auto-hide timer (or flicker) while the banner is already up. This
+    -- check must run before the generation bump: bumping first would leave
+    -- the running timer invalidated and no new one scheduled.
+    local names = {}
+    for _, entry in ipairs(missingEntries) do
+        table.insert(names, entry.name or "?")
+    end
+    local signature = table.concat(names, "|") .. "#" .. tostring(zoneName)
+    if bannerFrame:IsShown() and signature == bannerSignature then
+        return
+    end
+
+    bannerGeneration = bannerGeneration + 1
+    local generation = bannerGeneration
+    bannerSignature = signature
+
+    bannerFrame.titleText
+        :SetText("Dress for the occasion! (" .. zoneName .. ")")
+
+    local width = bannerFrame.titleText:GetStringWidth() + 70
+    for index, entry in ipairs(missingEntries) do
+        local line = bannerLines[index]
+        if line == nil then
+            line = bannerFrame:CreateFontString(nil, "OVERLAY",
+                "GameFontHighlight")
+            bannerLines[index] = line
+        end
+        line:SetPoint("TOP", bannerFrame, "TOP", 0,
+            -30 - BANNER_LINE_HEIGHT * (index - 1))
+        line:SetText("Equip: " .. (entry.link or entry.name or "an item"))
+        width = math.max(width, line:GetStringWidth() + 70)
+        line:Show()
+    end
+    for index = #missingEntries + 1, #bannerLines do
+        bannerLines[index]:Hide()
+    end
+
+    bannerFrame:SetWidth(math.max(width, 320))
+    bannerFrame:SetHeight(38 + BANNER_LINE_HEIGHT * #missingEntries)
+    bannerFrame:Show()
+
+    C_Timer.After(BANNER_AUTO_HIDE_SECONDS, function()
+        if generation == bannerGeneration then
+            bannerFrame:Hide()
+            bannerSignature = nil
+        end
+    end)
+end
+
+-- ---------------------------------------------------------------------------
+-- Zone evaluation
+-- ---------------------------------------------------------------------------
+
+-- Re-read the current zone and refresh the banner. Runs on every zone
+-- change, spawn, and equipment change; cheap enough to always run.
+local function EvaluateZoneState()
+    UpdateCurrentZone()
+    if configDB == nil then
+        return
+    end
+    if configDB.enabled == false or configDB.bannerEnabled == false then
+        HideBanner()
+        return
+    end
+    local missing = GetMissingReminderItems()
+    if #missing > 0 and currentZoneName ~= nil and currentZoneName ~= "" then
+        ShowBanner(missing, currentZoneName)
+    else
+        HideBanner()
+    end
+end
+
+-- Map data can lag a zone change (best-map resolution settles slightly
+-- after ZONE_CHANGED_NEW_AREA), so every evaluation schedules re-checks
+-- that confirm or correct the immediate result. The generation counter
+-- keeps stale timers from firing after a newer evaluation.
+local zoneCheckGeneration = 0
+
+local function ScheduleZoneRecheck()
+    zoneCheckGeneration = zoneCheckGeneration + 1
+    local generation = zoneCheckGeneration
+    C_Timer.After(0.5, function()
+        if generation == zoneCheckGeneration then
+            EvaluateZoneState()
+        end
+    end)
+    C_Timer.After(1.5, function()
+        if generation == zoneCheckGeneration then
+            EvaluateZoneState()
+        end
+    end)
+end
+
+-- ---------------------------------------------------------------------------
+-- The secret say
+-- ---------------------------------------------------------------------------
+
+-- One roll per combat entry; reset when combat ends. Set before any other
+-- check so re-entry edge cases can never produce a second line.
+local combatSayUsed = false
+
+local function ShowTestBanner()
+    local zoneName = currentZoneName
+    if zoneName == nil or zoneName == "" then
+        zoneName = GetRealZoneText()
+    end
+    if zoneName == nil or zoneName == "" then
+        zoneName = "the current zone"
+    end
+    -- Prefer real configured reminders so the test reflects reality; fall
+    -- back to the classic example so the banner is never empty.
+    local missing = GetMissingReminderItems()
+    if #missing == 0 then
+        missing = { { name = "Argent Dawn Commission" } }
+    end
+    ShowBanner(missing, zoneName)
+end
+
+local function PrintHelp()
+    print(addonChatTag .. " commands:")
+    print("  /dfto - toggle the configuration panel")
+    print("  /dfto help - show this command list")
+    print("  /dfto debug - show debug info (not yet implemented)")
+    print("  /dfto test - show a test reminder banner")
+end
+
+-- ---------------------------------------------------------------------------
+-- Event frame
+-- ---------------------------------------------------------------------------
+
+-- Invisible frame hooking game events. Handlers live in a dispatch table
+-- keyed by event name; each concern registers independently, and handlers
+-- accumulate per event so DressForTheOccasion_Options.lua can share this
+-- frame.
+local eventFrame = CreateFrame("Frame")
+local eventHandlers = {}
+
+eventFrame:SetScript("OnEvent", function(_, eventName, ...)
+    local handlers = eventHandlers[eventName]
+    if handlers ~= nil then
+        for _, handler in ipairs(handlers) do
+            handler(...)
+        end
+    end
+end)
+
+local function RegisterEvent(eventName, handler)
+    local handlers = eventHandlers[eventName]
+    if handlers == nil then
+        handlers = {}
+        eventHandlers[eventName] = handlers
+        eventFrame:RegisterEvent(eventName)
+    end
+    table.insert(handlers, handler)
+end
+
+-- Exposed so DressForTheOccasion_Options.lua registers onto the same frame.
+DressForTheOccasion.RegisterEvent = RegisterEvent
+
+-- SavedVariables are guaranteed loaded when ADDON_LOADED names this addon,
+-- and this file's handler runs before the options panel's (file load order),
+-- so the config exists before the panel reads it.
+RegisterEvent("ADDON_LOADED", function(addonName)
+    if addonName == "DressForTheOccasion" then
+        InitializeConfig()
+        BuildBanner()
+    end
+end)
+
+RegisterEvent("PLAYER_ENTERING_WORLD", function()
+    ScanGear()
+    EvaluateZoneState()
+    ScheduleZoneRecheck()
+    ScheduleZoneEnumeration()
+end)
+
+-- Loot and bag changes are the main scan triggers; the scan also re-checks
+-- any item whose data was pending.
+RegisterEvent("BAG_UPDATE_DELAYED", ScanGear)
+
+-- Levelling can make new gear usable (the required-level gate), so the
+-- scan re-runs and previously unusable items enter the list.
+RegisterEvent("PLAYER_LEVEL_UP", ScanGear)
+
+-- Equipping or unequipping refreshes the equipped set and immediately
+-- re-evaluates the banner: putting the item on hides the reminder.
+RegisterEvent("PLAYER_EQUIPMENT_CHANGED", function()
+    RefreshEquippedSet()
+    EvaluateZoneState()
+end)
+
+RegisterEvent("ZONE_CHANGED", function()
+    EvaluateZoneState()
+    ScheduleZoneRecheck()
+end)
+
+RegisterEvent("ZONE_CHANGED_INDOORS", function()
+    EvaluateZoneState()
+    ScheduleZoneRecheck()
+end)
+
+-- Loading-screen zone changes: hide any stale banner first (the old zone's
+-- reminder must not flash through the transition), then evaluate once the
+-- client has settled via the rechecks.
+RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
+    HideBanner()
+    ScheduleZoneRecheck()
+end)
+
+-- Item data requested by a scan resolved: re-check just that item.
+RegisterEvent("ITEM_DATA_LOAD_RESULT", function(itemID, success)
+    if not pendingItemData[itemID] then
+        return
+    end
+    if success then
+        RecordGearItem(itemID)
+    else
+        pendingItemData[itemID] = nil
+    end
+end)
+
+-- The secret say: one roll per combat entry, gated by the master toggle and
+-- the top-of-file chance (0 disables). Fires only when the current zone has
+-- a configured item the character is not wearing.
+RegisterEvent("PLAYER_REGEN_DISABLED", function()
+    if FORGOTTEN_OUTFIT_SAY_CHANCE <= 0 then
+        return
+    end
+    if combatSayUsed then
+        return
+    end
+    combatSayUsed = true
+    if configDB == nil or configDB.enabled == false then
+        return
+    end
+    local missing = GetMissingReminderItems()
+    if #missing == 0 then
+        return
+    end
+    if math.random() >= FORGOTTEN_OUTFIT_SAY_CHANCE then
+        return
+    end
+    local entry = missing[math.random(#missing)]
+    SendChatMessage("I'm so silly! I forgot to dress for the occasion! "
+        .. (currentZoneName or "this place") .. "? Without my "
+        .. (entry.name or "gear") .. " equipped?", "SAY")
+end)
+
+RegisterEvent("PLAYER_REGEN_ENABLED", function()
+    combatSayUsed = false
+end)
+
+-- ---------------------------------------------------------------------------
+-- Slash commands
+-- ---------------------------------------------------------------------------
+
+-- /dfto and its subcommands. Never assign the SlashCmdList global itself;
+-- reach it through a local. The chat module imports that table into
+-- hash_SlashCmdList under secureexecuterange() when it loads, so an addon
+-- write to the *variable* taints the whole import: every slash command then
+-- dispatches tainted, and protected ones such as /tm (SetRaidTarget) fail
+-- with ADDON_ACTION_FORBIDDEN naming this addon. A field write taints only
+-- our own entry, which is what Blizzard's own RegisterNewSlashCommand does.
+SLASH_DRESSFORTHEOCCASION1 = "/dfto"
+local slashCmdList = rawget(_G, "SlashCmdList") or {}
+slashCmdList.DRESSFORTHEOCCASION = function(msg)
+    local command = string.match(msg or "", "^%s*(%S*)")
+    command = string.lower(command or "")
+    if command == "help" then
+        PrintHelp()
+    elseif command == "debug" then
+        print(addonChatTag .. ": /dfto debug is not yet implemented.")
+    elseif command == "test" then
+        ShowTestBanner()
+    else
+        if DressForTheOccasion.TogglePanel ~= nil then
+            DressForTheOccasion.TogglePanel()
+        end
+    end
+end
+
+-- Shared with the options file: the Rescan button and the master/banner
+-- checkboxes call these so toggles apply immediately.
+DressForTheOccasion.ScanGear = ScanGear
+DressForTheOccasion.EvaluateReminders = EvaluateZoneState
