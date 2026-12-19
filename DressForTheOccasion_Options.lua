@@ -610,7 +610,7 @@ local function BuildHeaderControls(frame)
         tile = true, tileSize = 16, edgeSize = 12,
         insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
-    filterBox:SetBackdropColor(0, 0, 0, 0.6)
+    filterBox:SetBackdropColor(0, 0, 0, 0.9)
     local filterHint = filterBox:CreateFontString(nil, "OVERLAY",
         "GameFontDisable")
     filterHint:SetPoint("LEFT", filterBox, "LEFT", 10, 0)
@@ -835,7 +835,7 @@ local function BuildZonePicker()
         tile = true, tileSize = 16, edgeSize = 12,
         insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
-    pickerFilterBox:SetBackdropColor(0, 0, 0, 0.6)
+    pickerFilterBox:SetBackdropColor(0, 0, 0, 0.9)
     local filterHint = pickerFilterBox:CreateFontString(nil, "OVERLAY",
         "GameFontDisable")
     filterHint:SetPoint("LEFT", pickerFilterBox, "LEFT", 10, 0)
