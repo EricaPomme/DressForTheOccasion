@@ -713,7 +713,7 @@ local function PrintHelp()
     print(addonChatTag .. " commands:")
     print("  /dfto - toggle the configuration panel")
     print("  /dfto help - show this command list")
-    print("  /dfto debug - show debug info (not yet implemented)")
+    print("  /dfto debug - show zone and evaluation state")
     print("  /dfto test - show a test reminder banner")
 end
 
@@ -862,7 +862,40 @@ slashCmdList.DRESSFORTHEOCCASION = function(msg)
     if command == "help" then
         PrintHelp()
     elseif command == "debug" then
-        print(addonChatTag .. ": /dfto debug is not yet implemented.")
+        -- Live snapshot of everything the reminder decision reads, for
+        -- troubleshooting zone matching (especially inside instances).
+        UpdateCurrentZone()
+        local bestMapID = nil
+        if C_Map ~= nil and C_Map.GetBestMapForUnit ~= nil then
+            bestMapID = C_Map.GetBestMapForUnit("player")
+        end
+        print(addonChatTag .. " debug:")
+        print("  GetRealZoneText: "
+            .. (rawZoneName ~= "" and rawZoneName or "<empty>"))
+        print("  GetBestMapForUnit: "
+            .. (bestMapID ~= nil and tostring(bestMapID) or "<none>"))
+        print("  evaluating as: " .. (currentZoneName or "<none>")
+            .. " (map "
+            .. (currentZoneMapID ~= nil and tostring(currentZoneMapID)
+                or "none") .. ")")
+        local worn = {}
+        for id in pairs(equippedItemIDs) do
+            table.insert(worn, tostring(id))
+        end
+        table.sort(worn)
+        print("  equipped item ids: "
+            .. (next(worn) ~= nil and table.concat(worn, ", ") or "(none)"))
+        local missing = GetMissingReminderItems()
+        if #missing == 0 then
+            print("  reminders for this zone: (none)")
+        else
+            local names = {}
+            for _, entry in ipairs(missing) do
+                table.insert(names, entry.name or "?")
+            end
+            print("  reminders for this zone: "
+                .. table.concat(names, ", "))
+        end
     elseif command == "test" then
         ShowTestBanner()
     else
