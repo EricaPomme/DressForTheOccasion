@@ -5,6 +5,7 @@
 ## Version: 1.0.0
 ## Category: Bags & Inventory
 ## SavedVariablesPerCharacter: DressForTheOccasionDB
+## IconTexture: Interface\Icons\inv_helmet_51
 
 # This addon
 DressForTheOccasion.lua
