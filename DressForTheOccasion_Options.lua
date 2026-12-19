@@ -594,13 +594,16 @@ local function BuildHeaderControls(frame)
     -- Backdrops only exist on frames carrying the BackdropTemplate mixin on
     -- this client family; a plain frame has no SetBackdrop to call.
     filterBox = CreateFrame("EditBox", nil, frame, "BackdropTemplate")
-    filterBox:SetSize(180, 20)
+    filterBox:SetSize(200, 26)
     filterBox:SetPoint("LEFT", filterLabel, "RIGHT", 6, 0)
     -- A bare EditBox has no font object on this client family: typed text
     -- renders as nothing while the hint FontString (own font) still shows.
     filterBox:SetFontObject("ChatFontNormal")
     filterBox:SetAutoFocus(false)
     filterBox:SetMaxLetters(40)
+    -- Text insets keep typed text off the box's border art: an inset-less
+    -- edit box draws text at the very edge, overlapping the 12px border.
+    filterBox:SetTextInsets(10, 8, 5, 5)
     filterBox:SetBackdrop({
         bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
         edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -610,7 +613,7 @@ local function BuildHeaderControls(frame)
     filterBox:SetBackdropColor(0, 0, 0, 0.6)
     local filterHint = filterBox:CreateFontString(nil, "OVERLAY",
         "GameFontDisable")
-    filterHint:SetPoint("LEFT", filterBox, "LEFT", 6, 0)
+    filterHint:SetPoint("LEFT", filterBox, "LEFT", 10, 0)
     filterHint:SetText("item name or ID")
     filterBox:SetScript("OnTextChanged", function(self)
         local text = self:GetText() or ""
@@ -722,7 +725,7 @@ function RebuildPickerRows()
     local filterText = pickerFilterBox:GetText() or ""
     local filter = string.lower(string.gsub(filterText, "^%s+", ""))
     local zones = GetSortedZoneList()
-    local width = pickerScrollContent:GetWidth() or 320
+    local width = pickerScrollContent:GetWidth() or 290
     local y = 0
 
     for _, zone in ipairs(zones) do
@@ -817,12 +820,15 @@ local function BuildZonePicker()
     filterLabel:SetText("Filter:")
 
     pickerFilterBox = CreateFrame("EditBox", nil, frame, "BackdropTemplate")
-    pickerFilterBox:SetSize(180, 20)
+    pickerFilterBox:SetSize(200, 26)
     pickerFilterBox:SetPoint("LEFT", filterLabel, "RIGHT", 6, 0)
     -- Same bare-EditBox font rule as the panel filter box.
     pickerFilterBox:SetFontObject("ChatFontNormal")
     pickerFilterBox:SetAutoFocus(false)
     pickerFilterBox:SetMaxLetters(40)
+    -- Text insets keep typed text off the box's border art: an inset-less
+    -- edit box draws text at the very edge, overlapping the 12px border.
+    pickerFilterBox:SetTextInsets(10, 8, 5, 5)
     pickerFilterBox:SetBackdrop({
         bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
         edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -832,7 +838,7 @@ local function BuildZonePicker()
     pickerFilterBox:SetBackdropColor(0, 0, 0, 0.6)
     local filterHint = pickerFilterBox:CreateFontString(nil, "OVERLAY",
         "GameFontDisable")
-    filterHint:SetPoint("LEFT", pickerFilterBox, "LEFT", 6, 0)
+    filterHint:SetPoint("LEFT", pickerFilterBox, "LEFT", 10, 0)
     filterHint:SetText("zone name or ID")
     pickerFilterBox:SetScript("OnTextChanged", function(self)
         local text = self:GetText() or ""
@@ -846,10 +852,16 @@ local function BuildZonePicker()
     local scroll = CreateFrame("ScrollFrame", nil, frame,
         "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -66)
-    scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -16, 44)
+    -- The scrollbar draws inside the scroll frame's right edge, so the right
+    -- inset must sit past the dialog border art (a 32px edge reaches 24px
+    -- inside), same as the panel's list; at -16 the scrollbar straddles the
+    -- frame's border.
+    scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -34, 44)
 
+    -- 20px narrower than the scroll frame so rows clear the scrollbar lane,
+    -- mirroring the panel's list (550 content in a 570 frame).
     pickerScrollContent = CreateFrame("Frame", nil, scroll)
-    pickerScrollContent:SetSize(320, 1)
+    pickerScrollContent:SetSize(290, 1)
     scroll:SetScrollChild(pickerScrollContent)
 
     pickerEmptyHint = pickerScrollContent:CreateFontString(nil, "OVERLAY",
