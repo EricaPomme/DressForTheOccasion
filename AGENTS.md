@@ -109,9 +109,11 @@ living inside the Forever client's `Interface/AddOns/` path.
   `ITEM_DATA_LOAD_RESULT` or the next scan.
 - **Zone detection** resolves `C_Map.GetBestMapForUnit("player")` on
   `ZONE_CHANGED`, `ZONE_CHANGED_INDOORS`, `ZONE_CHANGED_NEW_AREA`, and
-  `PLAYER_ENTERING_WORLD`, with 0.5 s and 1.5 s re-checks (generation-
-  guarded) because best-map resolution settles slightly after a loading
-  screen. Reminders match by resolved map ID first, then by zone name
+  `PLAYER_ENTERING_WORLD`, with 0.5 s, 1.5 s, and 4 s re-checks
+  (generation-guarded) because best-map resolution settles slightly after
+  a loading screen -- instance screens can outlast the first two, and no
+  `ZONE_CHANGED` fires inside. Reminders match by resolved map ID first,
+  then by zone name
   against `zoneCache`, so a configured zone still matches when the client
   reports a phased variant, has no best map yet, or you are inside an
   instance (no uiMap exists for it).
@@ -168,7 +170,8 @@ living inside the Forever client's `Interface/AddOns/` path.
   Use only the WoW API.
 - Keep source files ASCII-only, UTF-8 without BOM, LF line endings.
 - One slash command by design: `/dfto` with the subcommands `help`, `debug`
-  (registered NYI stub), and `test`. Keep the registration discipline:
+  (a live snapshot of the zone and evaluation state), and `test`. Keep the
+  registration discipline:
   never assign the `SlashCmdList` global itself, reach it through a local
   and write only `slashCmdList.DRESSFORTHEOCCASION` (a field write taints
   only our own entry, which is what Blizzard's own
@@ -186,8 +189,9 @@ living inside the Forever client's `Interface/AddOns/` path.
   `SetFontObject("ChatFontNormal")` right after creation.
 - Lua coding style: lowercase locals with clear names, single event frame
   with a per-event handler dispatch table, comments explaining why.
-- Chat output stays minimal: the `/dfto help` list, the `/dfto debug` stub,
-  and the secret say. Scans, panel operations, and banner logic are silent.
+- Chat output stays minimal: the `/dfto help` list, the `/dfto debug` state
+  dump, and the secret say. Scans, panel operations, and banner logic are
+  silent.
 - Forward-declare locals (`local RelayoutList`, `local OpenZonePicker`)
   whenever a handler defined earlier needs a function defined later; a
   plain `local function` defined after the reference resolves to a nil
@@ -207,7 +211,8 @@ living inside the Forever client's `Interface/AddOns/` path.
   Wowhead area IDs, not uiMapIDs -- `GetMapInfo(2017)` is nil on this
   client.)
 - Test checklist: `/dfto` opens the panel (also toggles it closed);
-  `/dfto help` prints the command list; `/dfto debug` prints the NYI stub;
+  `/dfto help` prints the command list; `/dfto debug` dumps the live zone and
+  evaluation state;
   `/dfto test` shows the banner (with a real configured reminder when one
   applies, else the Argent Dawn Commission sample). Loot or equip some
   gear -- it appears in the list; the Rescan button does the same without
