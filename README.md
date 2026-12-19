@@ -32,8 +32,6 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
   and it clears itself the moment you equip the item.
 - Never equips anything for you: it is a reminder, not an auto-equipper, so
   there is no protected-function taint to worry about.
-- Has a small secret for players who enter combat anyway (see if you can
-  find it -- the configuration lives at the top of `DressForTheOccasion.lua`).
 
 ## Slash commands
 
