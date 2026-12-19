@@ -48,10 +48,9 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
 
 Open the panel with `/dfto`:
 
-- **Enable reminders** -- the master switch. When off, no banners and no
-  say lines; the addon stays idle until you turn it back on.
-- **Show zone banner** -- silences only the banner; the secret say (if
-  enabled at the top of the Lua file) keeps working.
+- **Enable reminders** -- the master switch. When off, no banners; the
+  addon stays idle until you turn it back on.
+- **Show zone banner** -- silences only the banner.
 - **Filter box** -- narrows the item list by name or item ID.
 - **Item rows** -- sorted alphabetically with an icon and a count of
   assigned zones. Click a row to expand it: its assigned zones are listed
@@ -127,7 +126,7 @@ The addon can only be tested in the game client:
 
 | File | Purpose |
 | --- | --- |
-| `DressForTheOccasion.lua` | Gear scan, zone detection and enumeration, reminder banner, the secret say, slash commands |
+| `DressForTheOccasion.lua` | Gear scan, zone detection and enumeration, reminder banner, slash commands |
 | `DressForTheOccasion_Options.lua` | Configuration panel and zone picker bound to the saved config |
 | `DressForTheOccasion.toc` | Addon manifest (`## Interface: 16001`, `## SavedVariablesPerCharacter`) |
 | `install.ps1` / `pack.ps1` / `cleanup.ps1` | Distribution scripts (see [Install](#install)) |
