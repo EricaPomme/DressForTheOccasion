@@ -77,12 +77,19 @@ local isInWorld = false
 -- Shared helpers
 -- ---------------------------------------------------------------------------
 
--- Attach a tooltip to a row: linesFn returns the lines at hover time, so
--- tooltips reflect the config on every hover.
-local function AddTooltipHandler(frame, linesFn)
+-- Attach a tooltip to a frame: linesFn returns the lines at hover time, so
+-- tooltips reflect the config on every hover. The optional titleFn names
+-- the row or control being hovered; without it the tooltip is body-only.
+local function AddTooltipHandler(frame, linesFn, titleFn)
     frame:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText("DressForTheOccasion", 1, 1, 1)
+        local title = nil
+        if titleFn ~= nil then
+            title = titleFn()
+        end
+        if title ~= nil and title ~= "" then
+            GameTooltip:SetText(title, 1, 1, 1)
+        end
         for _, line in ipairs(linesFn()) do
             GameTooltip:AddLine(line, 1, 1, 1, true)
         end
@@ -324,6 +331,8 @@ local function EnsureItemRow(itemID)
         end
         table.insert(lines, "Click to expand or collapse.")
         return lines
+    end, function()
+        return GetItemPlainName(itemID)
     end)
 
     itemRows[itemID] = row
@@ -363,6 +372,8 @@ local function EnsureZoneRow(itemID, mapID)
     AddTooltipHandler(removeButton, function()
         return { "Remove this zone assignment from "
             .. GetItemPlainName(itemID) .. "." }
+    end, function()
+        return GetZoneDisplayName(mapID)
     end)
 
     zoneRows[itemID][mapID] = row
@@ -388,6 +399,8 @@ local function EnsureAddZoneRow(itemID)
     AddTooltipHandler(button, function()
         return { "Pick a zone from the full zone list; "
             .. GetItemPlainName(itemID) .. " will be reminded there." }
+    end, function()
+        return GetItemPlainName(itemID)
     end)
 
     addZoneRows[itemID] = row
@@ -464,13 +477,30 @@ function RelayoutList()
         row.chevron:SetRotation(expanded and math.pi / 2 or -math.pi)
 
         local placed = Place(row, MatchesFilter(itemID, filter), ROW_HEIGHT)
+        local assignedZones = {}
         if placed and expanded then
             for _, mapID in ipairs(GetSortedZonesForItem(itemID)) do
+                assignedZones[mapID] = true
                 local zoneRow = EnsureZoneRow(itemID, mapID)
                 zoneRow.nameText:SetText(GetZoneDisplayName(mapID))
                 Place(zoneRow, true, ZONE_ROW_HEIGHT)
             end
             Place(EnsureAddZoneRow(itemID), true, ADD_ROW_HEIGHT)
+        end
+        -- Zone and add-zone rows keep their old position once they drop out
+        -- of the layout (assignment removed, item collapsed or filtered
+        -- away); hide them here so this pass stays the single source of
+        -- truth for what is on screen.
+        for mapID, zoneRow in pairs(zoneRows[itemID] or {}) do
+            if not assignedZones[mapID] then
+                zoneRow:Hide()
+            end
+        end
+        if not (placed and expanded) then
+            local addRow = addZoneRows[itemID]
+            if addRow ~= nil then
+                addRow:Hide()
+            end
         end
     end
 
@@ -519,8 +549,12 @@ local function BuildHeaderControls(frame)
         end
     end)
     AddTooltipHandler(masterCheckbox, function()
-        return { "The master switch. When off, no banners and no silly"
-            .. " say lines - the addon stays idle until you turn it back on." }
+        -- Deliberately vague: the combat easter egg is a secret and the
+        -- panel should not spoil it.
+        return { "The master switch. When off, no banners and the addon"
+            .. " stays idle until you turn it back on." }
+    end, function()
+        return "Enable reminders"
     end)
 
     bannerCheckbox = MakeCheckbox(frame)
@@ -540,6 +574,8 @@ local function BuildHeaderControls(frame)
     AddTooltipHandler(bannerCheckbox, function()
         return { "Show the large reminder banner when you enter a zone"
             .. " with unequipped gear assigned to it." }
+    end, function()
+        return "Show zone banner"
     end)
 
     local filterLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -551,6 +587,9 @@ local function BuildHeaderControls(frame)
     filterBox = CreateFrame("EditBox", nil, frame, "BackdropTemplate")
     filterBox:SetSize(180, 20)
     filterBox:SetPoint("LEFT", filterLabel, "RIGHT", 6, 0)
+    -- A bare EditBox has no font object on this client family: typed text
+    -- renders as nothing while the hint FontString (own font) still shows.
+    filterBox:SetFontObject("ChatFontNormal")
     filterBox:SetAutoFocus(false)
     filterBox:SetMaxLetters(40)
     filterBox:SetBackdrop({
@@ -588,6 +627,8 @@ local function BuildHeaderControls(frame)
     AddTooltipHandler(rescanButton, function()
         return { "Scan your bags and worn equipment now; new usable gear"
             .. " joins the list." }
+    end, function()
+        return "Rescan"
     end)
 end
 
@@ -640,7 +681,13 @@ local function EnsurePickerRow(mapID)
         UpdatePickerAddButton()
     end)
     AddTooltipHandler(row, function()
-        local lines = { "Zone ID: " .. mapID }
+        local lines = {}
+        -- Seeded synthetic ids carry no meaning for a player; only real
+        -- uiMapIDs are worth showing.
+        local syntheticBase = DressForTheOccasion.SYNTHETIC_ZONE_ID_BASE
+        if mapID < (syntheticBase or math.huge) then
+            table.insert(lines, "Zone ID: " .. mapID)
+        end
         local entry = GetItemEntry(pickerItemID)
         if entry ~= nil and entry.zones[mapID] then
             table.insert(lines, "Already assigned to this item.")
@@ -648,6 +695,8 @@ local function EnsurePickerRow(mapID)
             table.insert(lines, "Click to select, then press Add zone.")
         end
         return lines
+    end, function()
+        return name
     end)
 
     pickerRows[mapID] = row
@@ -760,6 +809,8 @@ local function BuildZonePicker()
     pickerFilterBox = CreateFrame("EditBox", nil, frame, "BackdropTemplate")
     pickerFilterBox:SetSize(180, 20)
     pickerFilterBox:SetPoint("LEFT", filterLabel, "RIGHT", 6, 0)
+    -- Same bare-EditBox font rule as the panel filter box.
+    pickerFilterBox:SetFontObject("ChatFontNormal")
     pickerFilterBox:SetAutoFocus(false)
     pickerFilterBox:SetMaxLetters(40)
     pickerFilterBox:SetBackdrop({
@@ -819,6 +870,8 @@ local function BuildZonePicker()
         end
         return { "Assign " .. GetZoneDisplayName(pickerSelectedMapID)
             .. " to " .. GetItemPlainName(pickerItemID) .. "." }
+    end, function()
+        return "Add zone"
     end)
     pickerAddButton = addButton
 
