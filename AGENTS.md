@@ -41,6 +41,13 @@ living inside the Forever client's `Interface/AddOns/` path.
 - Bag layout: reagent bag exists; a keyring is likely but its `Enum.BagIndex`
   member is unconfirmed. Both are feature-detected in `BuildBagIndexList()`
   with `GetContainerNumSlots(bag) > 0` guards -- never assume bag indexes.
+- Instance maps do not exist as uiMaps on this client: `C_Map.GetMapInfo`
+  returns nothing for Stratholme or Scholomance under any id (probed
+  1-6000), and the map tree yields world zones only. Measured
+  `Enum.UIMapType` values: Cosmic 0, World 1, Continent 2, Zone 3,
+  Dungeon 4, Micro 5, Orphan 6. Dungeon and raid reminders therefore match
+  by zone name via `GetRealZoneText` against seeded cache entries
+  (synthetic ids from 100001), never by resolved map id.
 - The options panel is a self-contained frame, not a Settings-API category:
   registering settings writes addon-owned entries into Blizzard's shared
   Settings registry, and the action bar's secure click handler reads that
@@ -91,15 +98,23 @@ living inside the Forever client's `Interface/AddOns/` path.
   guarded) because best-map resolution settles slightly after a loading
   screen. Reminders match by resolved map ID first, then by zone name
   against `zoneCache`, so a configured zone still matches when the client
-  reports a phased variant or has no best map yet.
-- **Zone enumeration** walks the world map tree once per session (3 s after
-  the first `PLAYER_ENTERING_WORLD`; retried at 15 s if nothing was
-  collected) from roots 947 (Azeroth world map) and 946 (cosmic, defensive),
-  recording every `UIMapType.Zone` (3) and `UIMapType.Dungeon` (4) name into
-  `zoneCache`. The walk merges over previous sessions and never clears, and
-  pulls in `C_Map.GetMapGroupMembersInfo` siblings (dungeon wings are
-  sometimes not direct children). The picker dedupes by name keeping the
-  lowest map ID, matching the world map's rule for phased duplicates.
+  reports a phased variant, has no best map yet, or you are inside an
+  instance (no uiMap exists for it).
+- **Zone enumeration** runs once per session (3 s after the first
+  `PLAYER_ENTERING_WORLD`; retried at 15 s if nothing was collected) and
+  merges into `zoneCache` from three sources. World zones come from walking
+  the map tree from roots 947 (Azeroth world map) and 946 (cosmic,
+  defensive), recording every `Enum.UIMapType.Zone` name and pulling in
+  `C_Map.GetMapGroupMembersInfo` siblings (dungeon wings are sometimes not
+  direct children). A direct sweep of `C_Map.GetMapInfo` over uiMapIDs
+  1-5000 records any `Enum.UIMapType.Dungeon`/`UIMapType.Raid` maps, should
+  the client ever expose them. Instances have no uiMaps at all on this
+  client, so the classic dungeon and raid names are seeded from the
+  `SEED_ZONE_NAMES` list under synthetic ids from 100001, skipping names
+  the cache already has. The cache merges over previous sessions and never
+  clears; seed keys derive from list position, so the seed list is
+  append-only. The picker dedupes by name keeping the lowest map ID,
+  matching the world map's rule for phased duplicates.
 - **Reminder banner** shows when the current zone has a configured item the
   character is not wearing: top centre, `FULLSCREEN_DIALOG` strata, one
   line per missing item (hyperlink for colour when cached), auto-hides
@@ -140,9 +155,13 @@ living inside the Forever client's `Interface/AddOns/` path.
   making every slash command dispatch tainted and protected ones such as
   `/tm` fail with ADDON_ACTION_FORBIDDEN naming this addon).
 - The only global namespace is `DressForTheOccasion` (shared event
-  registration, `TogglePanel`, `ScanGear`, `EvaluateReminders`); the only
-  SavedVariables table is `DressForTheOccasionDB`.
+  registration, `TogglePanel`, `ScanGear`, `EvaluateReminders`, and the
+  `SYNTHETIC_ZONE_ID_BASE` constant the options UI uses to spot seeded
+  ids); the only SavedVariables table is `DressForTheOccasionDB`.
 - Never assign a Blizzard global variable or table, only its fields.
+- A bare `CreateFrame("EditBox")` (no template) has no font on this client
+  family: typed text renders as nothing. Call
+  `SetFontObject("ChatFontNormal")` right after creation.
 - Lua coding style: lowercase locals with clear names, single event frame
   with a per-event handler dispatch table, comments explaining why.
 - Chat output stays minimal: the `/dfto help` list, the `/dfto debug` stub,
@@ -159,8 +178,12 @@ living inside the Forever client's `Interface/AddOns/` path.
 - Watch for the standard Lua error frame; the client rejects some mistakes
   silently at load.
 - `/run print((select(4, GetBuildInfo())))` should print `16001`.
-- Zone ID spot check: `/run print(C_Map.GetMapInfo(2017).name,
-  C_Map.GetMapInfo(2057).name)` should print Stratholme and Scholomance.
+- Zone cache spot check: `/run for id, n in
+  pairs(DressForTheOccasionDB.zoneCache) do if n:find("Strath") or
+  n:find("Schol") then print(id, n) end end` should list Stratholme and
+  Scholomance. (Do NOT probe `C_Map.GetMapInfo(2017)`/`(2057)`: those are
+  Wowhead area IDs, not uiMapIDs -- `GetMapInfo(2017)` is nil on this
+  client.)
 - Test checklist: `/dfto` opens the panel (also toggles it closed);
   `/dfto help` prints the command list; `/dfto debug` prints the NYI stub;
   `/dfto test` shows the banner (with a real configured reminder when one
