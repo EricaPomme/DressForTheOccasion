@@ -162,7 +162,9 @@ living inside the Forever client's `Interface/AddOns/` path.
   filter box and the full alphabetical zone list, select a row then press
   Add zone. Assigned zones are dimmed and unselectable there. The picker is
   a separate frame because a scroll frame nested inside the panel's scroll
-  frame would fight over the mouse wheel.
+  frame would fight over the mouse wheel. Both windows take their opacity
+  from `CONFIG_UI_ALPHA` at the top of `DressForTheOccasion_Options.lua`
+  (1 is fully opaque).
 
 ## Code constraints
 

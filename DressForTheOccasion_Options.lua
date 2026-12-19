@@ -27,6 +27,15 @@
 -- frame rather than an inline list because a scroll frame nested inside the
 -- panel's scroll frame would fight over the mouse wheel.
 
+-- === Configuration ==========================================================
+-- CONFIG_UI_ALPHA: the opacity of the configuration windows (the panel and
+-- the zone picker), 0 to 1. 1 is fully opaque -- no transparency unless you
+-- tune it down here. Frame alpha multiplies down the child hierarchy, so one
+-- value fades the whole window (backdrop, text, controls) uniformly. Faded
+-- windows stay fully interactive: alpha is visual only.
+local CONFIG_UI_ALPHA = 1.0
+-- ============================================================================
+
 -- Panel state, assigned by BuildPanel on ADDON_LOADED.
 local panelFrame = nil
 local listContent = nil
@@ -785,6 +794,7 @@ local function BuildZonePicker()
         tile = true, tileSize = 32, edgeSize = 32,
         insets = { left = 8, right = 8, top = 8, bottom = 8 },
     })
+    frame:SetAlpha(CONFIG_UI_ALPHA)
     -- Above the panel so the picker floats over it while open.
     frame:SetFrameStrata("FULLSCREEN_DIALOG")
     frame:SetToplevel(true)
@@ -910,6 +920,7 @@ local function BuildPanel()
         tile = true, tileSize = 32, edgeSize = 32,
         insets = { left = 8, right = 8, top = 8, bottom = 8 },
     })
+    frame:SetAlpha(CONFIG_UI_ALPHA)
     frame:SetFrameStrata("HIGH")
     frame:SetToplevel(true)
     frame:SetClampedToScreen(true)
