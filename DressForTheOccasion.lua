@@ -851,12 +851,27 @@ end)
 
 -- The secret say: one roll per combat entry, gated by the master toggle and
 -- the top-of-file chance (0 disables). Fires only when the current zone has
--- a configured item the character is not wearing.
+-- a configured item the character is not wearing, and only from inside a
+-- party or raid instance: Forever blocks addon chat sends outside instances
+-- without a hardware event, and inside them the send goes through even in
+-- combat.
 RegisterEvent("PLAYER_REGEN_DISABLED", function()
     if FORGOTTEN_OUTFIT_SAY_CHANCE <= 0 then
         return
     end
     if combatSayUsed then
+        return
+    end
+    -- Forever blocks addon chat sends outside instances without a hardware
+    -- event, reporting ADDON_ACTION_BLOCKED against an UNKNOWN() protected
+    -- function; inside party/raid instances the send goes through even in
+    -- combat (verified on a mid-pull Stockade entry). Zoning out in combat
+    -- is the natural way to reach the blocked state: the drop refires
+    -- PLAYER_REGEN_ENABLED (re-arming the roll) and combat re-asserting at
+    -- zone-in refires this event outside. Skipping here does not consume
+    -- the entry, so a later combat inside an instance can still say.
+    local _, instanceType = IsInInstance()
+    if instanceType ~= "party" and instanceType ~= "raid" then
         return
     end
     combatSayUsed = true

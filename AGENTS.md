@@ -38,6 +38,14 @@ living inside the Forever client's `Interface/AddOns/` path.
   `GetContainerItemInfo`.
 - Midnight's addon restrictions (secret values, no `COMBAT_LOG_EVENT`
   registration) are active but do not touch bag/item/map data.
+- Addon chat sends (`SendChatMessage`, SAY/YELL/EMOTE included) are blocked
+  outside instances without a hardware event: the client reports
+  `ADDON_ACTION_BLOCKED` blaming an `UNKNOWN()` protected function and
+  silently drops the text -- a blocked call raises no Lua error, so `pcall`
+  cannot catch it. Inside party/raid instances the send goes through even
+  in combat (verified 2026-12-19: the say fired on a mid-pull combat entry
+  in the Stockade). Event-driven chat lines can therefore only ever fire
+  from inside instances.
 - Bag layout: reagent bag exists; a keyring is likely but its `Enum.BagIndex`
   member is unconfirmed. Both are feature-detected in `BuildBagIndexList()`
   with `GetContainerNumSlots(bag) > 0` guards -- never assume bag indexes.
@@ -136,7 +144,11 @@ living inside the Forever client's `Interface/AddOns/` path.
   a configured item that is not equipped, one roll per combat entry (flag
   reset on `PLAYER_REGEN_ENABLED`) at `FORGOTTEN_OUTFIT_SAY_CHANCE` (top of
   `DressForTheOccasion.lua`; 0 disables) says "I'm so silly! I forgot to
-  dress for the occasion! `<Zone>`? Without my `<item>` equipped?". It is
+  dress for the occasion! `<Zone>`? Without my `<item>` equipped?". The
+  send is only attempted inside party/raid instances -- outside them the
+  client blocks addon chat without a hardware event -- so zoning out in
+  combat (which re-arms the roll and refires the event outside) silently
+  skips, and outdoor configured zones only ever get the banner. It is
   deliberately not exposed in the panel, and the master toggle gates it.
 - **The addon never equips anything.** Equip flows are protected and would
   taint the combat sequence; the addon only reminds.
@@ -211,7 +223,11 @@ living inside the Forever client's `Interface/AddOns/` path.
   silences only the banner. Secret say: temporarily set
   `FORGOTTEN_OUTFIT_SAY_CHANCE` to `1.0`, `/reload`, enter a configured
   zone unequipped, enter combat -- the say fires once; leave and re-enter
-  combat -- it fires again; restore `0.10` afterwards. No errors, and no
+  combat -- it fires again; restore `0.10` afterwards. Transition
+  regression: with the say armed, zone out of the configured instance
+  still in combat -- no `ADDON_ACTION_BLOCKED` (outside the instance the
+  say silently skips; at `1.0` this deterministically exercises the path
+  that used to send). No errors, and no
   `ADDON_ACTION_FORBIDDEN` blaming the addon (in particular while clicking
   action bars in combat).
 
