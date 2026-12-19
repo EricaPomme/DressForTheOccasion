@@ -1,0 +1,190 @@
+# DressForTheOccasion
+
+WoW **Forever (1.60.1)** addon that reminds you to equip location-specific
+gear when you enter a zone that wants it ("wear the Argent Dawn Commission
+in Stratholme"). The core lives in `DressForTheOccasion.lua` (gear scan,
+zone detection and enumeration, reminder banner, the secret say, slash
+commands); `DressForTheOccasion_Options.lua` holds the configuration panel
+and the zone picker (a plain, self-contained window -- see the Settings-API
+note below for why it is not an Interface Options category);
+`DressForTheOccasion.toc` wires both up. There is no build step, package
+manager, test suite, or CI. This folder is the addon's own git repository,
+living inside the Forever client's `Interface/AddOns/` path.
+
+## Table of Contents
+
+- [Forever client facts](#forever-client-facts)
+- [How it works](#how-it-works)
+- [Code constraints](#code-constraints)
+- [Verifying changes](#verifying-changes)
+- [Tooling](#tooling)
+
+## Forever client facts
+
+- World of Warcraft: Forever is an **official Blizzard product** -- the third
+  version of WoW alongside retail and Classic, built by the Classic team,
+  announced at BlizzCon in September 2026 and released 2026-11-04 (internal
+  codename Camelot; the community's shorthand is "Classic+"). It is set in a
+  separate-continuity time bubble of original Azeroth's first year, frozen
+  before Molten Core, and grows without expansions. Official page:
+  <https://worldofwarcraft.blizzard.com/en-us/forever> -- never mistake it for
+  a private server or a custom client; Blizzard bug fixes and addon
+  restrictions apply (an in-game `/bug` report reaches Blizzard QA).
+- Forever (codename Camelot) is a **Mainline-family client**: UI codebase is
+  roughly retail 12.1.5. `## Interface: 16001`; verify in-game with
+  `/run print((select(4, GetBuildInfo())))`.
+- Legacy bare globals are gone: use `C_Item.GetItemInfo`, `C_Container.*`,
+  `C_Timer.*`, `C_Map.*`. Never call bare `GetItemInfo` /
+  `GetContainerItemInfo`.
+- Midnight's addon restrictions (secret values, no `COMBAT_LOG_EVENT`
+  registration) are active but do not touch bag/item/map data.
+- Bag layout: reagent bag exists; a keyring is likely but its `Enum.BagIndex`
+  member is unconfirmed. Both are feature-detected in `BuildBagIndexList()`
+  with `GetContainerNumSlots(bag) > 0` guards -- never assume bag indexes.
+- The options panel is a self-contained frame, not a Settings-API category:
+  registering settings writes addon-owned entries into Blizzard's shared
+  Settings registry, and the action bar's secure click handler reads that
+  registry (`Settings.GetValue "lockActionBars"`) on every bar click. On
+  Forever that read taints the click, and a tainted secure click cannot call
+  `UseAction` during combat lockdown -- every bar click in combat fails with
+  `ADDON_ACTION_FORBIDDEN` blaming the addon. Do NOT move the panel back to
+  the Settings API on this client. No installed addon on this client uses
+  `UIDropDownMenu` either, so the zone picker is a plain scroll list rather
+  than a dropdown.
+- SavedVariables (`## SavedVariablesPerCharacter: DressForTheOccasionDB`) are
+  only guaranteed loaded when `ADDON_LOADED` names the addon; both files
+  initialize through it. The panel reads and writes `DressForTheOccasionDB`
+  directly (no proxy settings), so a control's change applies immediately.
+- Frames that draw a backdrop must carry the `BackdropTemplate` mixin --
+  plain frames have no `SetBackdrop` on this client family. Only templates
+  in use: `UIPanelScrollFrameTemplate`, `UIPanelButtonTemplate`,
+  `UIPanelCloseButton`, and the `BackdropTemplate` mixin, all ancient core
+  FrameXML.
+- Escape closes our frames via `UISpecialFrames` (names, not references).
+
+## How it works
+
+- **Data model** (`DressForTheOccasionDB`, per character):
+  `configVersion`, `enabled` (master switch: banner and say),
+  `bannerEnabled`, `items = { [itemID] = { name, link, icon, zones =
+  { [mapID] = true }, lastSeen } }`, `zoneCache = { [mapID] = name }`,
+  `ui.expanded = { [itemID] = true }`. Items persist once seen, so gear
+  parked in the bank stays configurable; scans refresh `lastSeen` and fill
+  missing display data. `configVersion` exists for future migrations; there
+  is no seed data in this addon.
+- **Gear scan** runs on `PLAYER_ENTERING_WORLD`, `BAG_UPDATE_DELAYED`
+  (loot), and `PLAYER_LEVEL_UP` (new gear passes the required-level gate),
+  plus a `PLAYER_EQUIPMENT_CHANGED` refresh of the equipped set. It walks
+  every bag (backpack, equipped bags, reagent bag, keyring where present)
+  and the 19 worn equipment slots. "Usable equippable" means: non-empty
+  inventory type except bags/quivers/non-equip, `requiredLevel` at or below
+  the player's level, and -- for armour -- a subclass at or below the
+  class's cap (vanilla one-way rule) with shields only for warrior/paladin/
+  shaman. Weapon and jewellery class restrictions are not exposed by
+  `GetItemInfo`, so those are accepted broadly; a rare false positive in the
+  list is preferable to a missed reminder. Items whose client data is not
+  cached yet are parked in `pendingItemData` and re-checked on
+  `ITEM_DATA_LOAD_RESULT` or the next scan.
+- **Zone detection** resolves `C_Map.GetBestMapForUnit("player")` on
+  `ZONE_CHANGED`, `ZONE_CHANGED_INDOORS`, `ZONE_CHANGED_NEW_AREA`, and
+  `PLAYER_ENTERING_WORLD`, with 0.5 s and 1.5 s re-checks (generation-
+  guarded) because best-map resolution settles slightly after a loading
+  screen. Reminders match by resolved map ID first, then by zone name
+  against `zoneCache`, so a configured zone still matches when the client
+  reports a phased variant or has no best map yet.
+- **Zone enumeration** walks the world map tree once per session (3 s after
+  the first `PLAYER_ENTERING_WORLD`; retried at 15 s if nothing was
+  collected) from roots 947 (Azeroth world map) and 946 (cosmic, defensive),
+  recording every `UIMapType.Zone` (3) and `UIMapType.Dungeon` (4) name into
+  `zoneCache`. The walk merges over previous sessions and never clears, and
+  pulls in `C_Map.GetMapGroupMembersInfo` siblings (dungeon wings are
+  sometimes not direct children). The picker dedupes by name keeping the
+  lowest map ID, matching the world map's rule for phased duplicates.
+- **Reminder banner** shows when the current zone has a configured item the
+  character is not wearing: top centre, `FULLSCREEN_DIALOG` strata, one
+  line per missing item (hyperlink for colour when cached), auto-hides
+  after 15 s, X button, hidden on loading-screen zone changes. The frame is
+  click-through except the close button. Identical-content evaluations
+  return early *before* bumping the hide-timer generation -- reordering
+  that would cancel the pending auto-hide without scheduling a new one.
+- **The secret say**: on `PLAYER_REGEN_DISABLED`, when the current zone has
+  a configured item that is not equipped, one roll per combat entry (flag
+  reset on `PLAYER_REGEN_ENABLED`) at `FORGOTTEN_OUTFIT_SAY_CHANCE` (top of
+  `DressForTheOccasion.lua`; 0 disables) says "I'm so silly! I forgot to
+  dress for the occasion! `<Zone>`? Without my `<item>` equipped?". It is
+  deliberately not exposed in the panel, and the master toggle gates it.
+- **The addon never equips anything.** Equip flows are protected and would
+  taint the combat sequence; the addon only reminds.
+- **Panel**: master and banner checkboxes, item filter box (name or ID),
+  manual Rescan button, and a scroll list of items sorted alphabetically.
+  Each item row expands (chevron, persisted in `ui.expanded`) to its
+  assigned zones alphabetically with an X remove button each, plus an
+  "Add zone..." button that opens the zone picker: a separate frame with a
+  filter box and the full alphabetical zone list, select a row then press
+  Add zone. Assigned zones are dimmed and unselectable there. The picker is
+  a separate frame because a scroll frame nested inside the panel's scroll
+  frame would fight over the mouse wheel.
+
+## Code constraints
+
+- WoW addon Lua is sandboxed: no `require`, no standard Lua/OS libraries.
+  Use only the WoW API.
+- Keep source files ASCII-only, UTF-8 without BOM, LF line endings.
+- One slash command by design: `/dfto` with the subcommands `help`, `debug`
+  (registered NYI stub), and `test`. Keep the registration discipline:
+  never assign the `SlashCmdList` global itself, reach it through a local
+  and write only `slashCmdList.DRESSFORTHEOCCASION` (a field write taints
+  only our own entry, which is what Blizzard's own
+  `RegisterNewSlashCommand` does; writing the variable taints the chat
+  module's whole `secureexecuterange()` import into `hash_SlashCmdList`,
+  making every slash command dispatch tainted and protected ones such as
+  `/tm` fail with ADDON_ACTION_FORBIDDEN naming this addon).
+- The only global namespace is `DressForTheOccasion` (shared event
+  registration, `TogglePanel`, `ScanGear`, `EvaluateReminders`); the only
+  SavedVariables table is `DressForTheOccasionDB`.
+- Never assign a Blizzard global variable or table, only its fields.
+- Lua coding style: lowercase locals with clear names, single event frame
+  with a per-event handler dispatch table, comments explaining why.
+- Chat output stays minimal: the `/dfto help` list, the `/dfto debug` stub,
+  and the secret say. Scans, panel operations, and banner logic are silent.
+- Forward-declare locals (`local RelayoutList`, `local OpenZonePicker`)
+  whenever a handler defined earlier needs a function defined later; a
+  plain `local function` defined after the reference resolves to a nil
+  global.
+
+## Verifying changes
+
+- There is no way to run this outside the game client. Functional checks
+  require loading it in WoW (restart, or `/reload` after editing Lua/TOC).
+- Watch for the standard Lua error frame; the client rejects some mistakes
+  silently at load.
+- `/run print((select(4, GetBuildInfo())))` should print `16001`.
+- Zone ID spot check: `/run print(C_Map.GetMapInfo(2017).name,
+  C_Map.GetMapInfo(2057).name)` should print Stratholme and Scholomance.
+- Test checklist: `/dfto` opens the panel (also toggles it closed);
+  `/dfto help` prints the command list; `/dfto debug` prints the NYI stub;
+  `/dfto test` shows the banner (with a real configured reminder when one
+  applies, else the Argent Dawn Commission sample). Loot or equip some
+  gear -- it appears in the list; the Rescan button does the same without
+  looting. Expand an item, open the zone picker, filter for "Stratholme",
+  select and Add zone -- the assignment appears with an X button and the
+  item's count badge updates. Enter Stratholme unequipped -- the banner
+  appears within about 1.5 s and auto-hides after 15 s; equip the item --
+  the banner disappears immediately. `/dfto test` still works with
+  everything equipped. Assignments, toggles, and the zone cache survive
+  `/reload`; deleting
+  `WTF\Account\<account>\SavedVariables\DressForTheOccasion.lua` reseeds.
+  Master toggle off silences the banner and the say; banner toggle off
+  silences only the banner. Secret say: temporarily set
+  `FORGOTTEN_OUTFIT_SAY_CHANCE` to `1.0`, `/reload`, enter a configured
+  zone unequipped, enter combat -- the say fires once; leave and re-enter
+  combat -- it fires again; restore `0.10` afterwards. No errors, and no
+  `ADDON_ACTION_FORBIDDEN` blaming the addon (in particular while clicking
+  action bars in combat).
+
+## Tooling
+
+`install.ps1` / `pack.ps1` / `cleanup.ps1` handle distribution (see README
+[Install](README.md#install)). There is no scraper or generator in this
+repo: unlike ClamShucker, nothing here is generated, so there are no
+generated blocks to preserve.
