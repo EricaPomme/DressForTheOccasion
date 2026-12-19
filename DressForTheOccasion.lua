@@ -657,8 +657,11 @@ end
 
 -- Map data can lag a zone change (best-map resolution settles slightly
 -- after ZONE_CHANGED_NEW_AREA), so every evaluation schedules re-checks
--- that confirm or correct the immediate result. The generation counter
--- keeps stale timers from firing after a newer evaluation.
+-- that confirm or correct the immediate result. The last one is late
+-- because instance loading screens can outlast the first two, and inside
+-- an instance no ZONE_CHANGED ever fires to correct a stale evaluation:
+-- the re-checks are the only chance to get the zone right. The generation
+-- counter keeps stale timers from firing after a newer evaluation.
 local zoneCheckGeneration = 0
 
 local function ScheduleZoneRecheck()
@@ -670,6 +673,11 @@ local function ScheduleZoneRecheck()
         end
     end)
     C_Timer.After(1.5, function()
+        if generation == zoneCheckGeneration then
+            EvaluateZoneState()
+        end
+    end)
+    C_Timer.After(4, function()
         if generation == zoneCheckGeneration then
             EvaluateZoneState()
         end
