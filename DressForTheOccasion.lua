@@ -283,6 +283,37 @@ local currentZoneMapID = nil
 local currentZoneName = nil
 local rawZoneName = nil
 
+-- Instance names the seed list lacks or got wrong are learned from the
+-- client itself. Inside an instance GetBestMapForUnit resolves to nothing
+-- and GetRealZoneText is the only name available, and this client's names
+-- do not always match vanilla expectations. A name the cache has never
+-- seen is recorded under a synthetic id in the learned range (110001+; the
+-- seed list owns 100001-100999 by contract), so one visit teaches the
+-- picker the client's real name for good. Dedupe is case-insensitive over
+-- the whole cache, so a name that matches anything already known -- seed,
+-- real map, or earlier learning -- is never recorded twice.
+local LEARNED_ZONE_ID_BASE = 110000
+
+local function LearnInstanceZoneName(name)
+    if configDB == nil or name == nil or name == "" then
+        return
+    end
+    if IsInInstance() ~= true then
+        return
+    end
+    local lowerName = string.lower(name)
+    for _, cachedName in pairs(configDB.zoneCache) do
+        if string.lower(cachedName) == lowerName then
+            return
+        end
+    end
+    local nextID = LEARNED_ZONE_ID_BASE + 1
+    while configDB.zoneCache[nextID] ~= nil do
+        nextID = nextID + 1
+    end
+    configDB.zoneCache[nextID] = name
+end
+
 local function UpdateCurrentZone()
     rawZoneName = GetRealZoneText() or ""
     local mapID = nil
@@ -299,6 +330,10 @@ local function UpdateCurrentZone()
     end
     currentZoneMapID = nil
     currentZoneName = rawZoneName ~= "" and rawZoneName or nil
+    -- No best map is the normal state inside an instance, where the raw
+    -- zone text is all the client offers: this is where a previously
+    -- unknown instance name gets learned.
+    LearnInstanceZoneName(rawZoneName)
 end
 
 -- Items configured for the current zone that the character is not wearing.
@@ -367,14 +402,18 @@ end
 -- dungeon and raid names are seeded into the cache directly. Each gets a
 -- synthetic key well above any real uiMapID; reminders match these by zone
 -- name through GetRealZoneText, since GetBestMapForUnit never resolves
--- inside them. Keys derive from list position: never reorder or renumber
--- existing entries -- append new names at the end or saved assignments
--- break.
+-- inside them. Seed names must be the exact zone text this client reports
+-- inside the instance, which is not always the vanilla name: The Stockade
+-- is reported as "Stormwind Stockade" (verified in game). Names the list
+-- lacks or gets wrong are learned from the client at runtime (see
+-- LearnInstanceZoneName). Keys derive from list position: never reorder or
+-- renumber existing entries -- append new names at the end or saved
+-- assignments break.
 local SEED_ZONE_NAMES = {
     "Ragefire Chasm",
     "The Deadmines",
     "Wailing Caverns",
-    "The Stockade",
+    "Stormwind Stockade",
     "Shadowfang Keep",
     "Blackfathom Deeps",
     "Gnomeregan",
@@ -482,17 +521,15 @@ local function EnumerateZonesIntoCache()
         end
     end
 
-    -- Seed the instance names: only ones the cache does not already have
-    -- (the tree walk or sweep above may know some as real maps, and the
-    -- synthetic entries seeded by earlier sessions count as present).
-    local knownNames = {}
-    for _, name in pairs(cache) do
-        knownNames[string.lower(name)] = true
-    end
+    -- Seed the instance names. Seed slots are written unconditionally: the
+    -- list is the source of truth for its own ids, so correcting a name in
+    -- place heals the cache -- and every assignment pointing at that id --
+    -- on the next session. A name learned before this ran (a visit to an
+    -- unknown instance during the enumeration delay) leaves a duplicate
+    -- learned id behind, which is harmless: the picker dedupes by name
+    -- keeping the lowest id.
     for index, name in ipairs(SEED_ZONE_NAMES) do
-        if not knownNames[string.lower(name)] then
-            cache[SYNTHETIC_ZONE_ID_BASE + index] = name
-        end
+        cache[SYNTHETIC_ZONE_ID_BASE + index] = name
     end
 end
 

@@ -47,7 +47,14 @@ living inside the Forever client's `Interface/AddOns/` path.
   `Enum.UIMapType` values: Cosmic 0, World 1, Continent 2, Zone 3,
   Dungeon 4, Micro 5, Orphan 6. Dungeon and raid reminders therefore match
   by zone name via `GetRealZoneText` against seeded cache entries
-  (synthetic ids from 100001), never by resolved map id.
+  (synthetic ids from 100001), never by resolved map id. Seed names must be
+  the client's exact zone text, which is not always the vanilla name:
+  inside The Stockade `GetRealZoneText` reports "Stormwind Stockade"
+  (verified in game 2026-12-19). Instance names unknown to the cache are
+  learned at runtime (`IsInInstance`-gated) under learned ids from 110001,
+  so a wrong or missing seed name is collected on first visit; correcting
+  a seed name in place heals the cache at its existing id, keeping old
+  assignments valid.
 - The options panel is a self-contained frame, not a Settings-API category:
   registering settings writes addon-owned entries into Blizzard's shared
   Settings registry, and the action bar's secure click handler reads that
@@ -102,7 +109,7 @@ living inside the Forever client's `Interface/AddOns/` path.
   instance (no uiMap exists for it).
 - **Zone enumeration** runs once per session (3 s after the first
   `PLAYER_ENTERING_WORLD`; retried at 15 s if nothing was collected) and
-  merges into `zoneCache` from three sources. World zones come from walking
+  merges into `zoneCache` from four sources. World zones come from walking
   the map tree from roots 947 (Azeroth world map) and 946 (cosmic,
   defensive), recording every `Enum.UIMapType.Zone` name and pulling in
   `C_Map.GetMapGroupMembersInfo` siblings (dungeon wings are sometimes not
@@ -110,11 +117,14 @@ living inside the Forever client's `Interface/AddOns/` path.
   1-5000 records any `Enum.UIMapType.Dungeon`/`UIMapType.Raid` maps, should
   the client ever expose them. Instances have no uiMaps at all on this
   client, so the classic dungeon and raid names are seeded from the
-  `SEED_ZONE_NAMES` list under synthetic ids from 100001, skipping names
-  the cache already has. The cache merges over previous sessions and never
-  clears; seed keys derive from list position, so the seed list is
-  append-only. The picker dedupes by name keeping the lowest map ID,
-  matching the world map's rule for phased duplicates.
+  `SEED_ZONE_NAMES` list under synthetic ids from 100001; seed slots are
+  written unconditionally so a corrected seed name heals the cache in
+  place. Finally, instance names unknown to the cache are learned at
+  runtime from `GetRealZoneText` (`IsInInstance`-gated) under learned ids
+  from 110001. The cache merges over previous sessions and never clears;
+  seed keys derive from list position, so the seed list is append-only.
+  The picker dedupes by name keeping the lowest map ID, matching the world
+  map's rule for phased duplicates.
 - **Reminder banner** shows when the current zone has a configured item the
   character is not wearing: top centre, `FULLSCREEN_DIALOG` strata, one
   line per missing item (hyperlink for colour when cached), auto-hides
