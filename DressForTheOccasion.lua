@@ -353,11 +353,55 @@ end
 -- Zone enumeration
 -- ---------------------------------------------------------------------------
 
--- Walk the world map tree and record every zone and dungeon name into the
--- config's zone cache, merging over what earlier sessions collected (never
--- clearing, so a map that leaves the tree keeps working). Roots: 947 is the
--- Azeroth world map, 946 the cosmic map that holds it; the visited guard
--- makes the second walk a no-op for anything under the first.
+-- Populate the config's zone cache, merging over what earlier sessions
+-- collected (never clearing, so a map that leaves the data keeps working).
+-- World zones come from walking the map tree: 947 is the Azeroth world map,
+-- 946 the cosmic map that holds it; the visited guard makes the second walk
+-- a no-op for anything under the first. Dungeon and raid maps are not
+-- reachable that way on this client, so a direct sweep over the uiMapID
+-- range collects any that exist, and instances with no uiMap at all come
+-- from the seeded name list below.
+
+-- Instances do not exist as uiMaps on this client: C_Map.GetMapInfo knows
+-- no Stratholme or Scholomance under any id (probed 1-6000), so classic
+-- dungeon and raid names are seeded into the cache directly. Each gets a
+-- synthetic key well above any real uiMapID; reminders match these by zone
+-- name through GetRealZoneText, since GetBestMapForUnit never resolves
+-- inside them. Keys derive from list position: never reorder or renumber
+-- existing entries -- append new names at the end or saved assignments
+-- break.
+local SEED_ZONE_NAMES = {
+    "Ragefire Chasm",
+    "The Deadmines",
+    "Wailing Caverns",
+    "The Stockade",
+    "Shadowfang Keep",
+    "Blackfathom Deeps",
+    "Gnomeregan",
+    "Razorfen Kraul",
+    "Razorfen Downs",
+    "Scarlet Monastery",
+    "Uldaman",
+    "Zul'Farrak",
+    "Maraudon",
+    "The Temple of Atal'Hakkar",
+    "Blackrock Depths",
+    "Blackrock Spire",
+    "Dire Maul",
+    "Scholomance",
+    "Stratholme",
+    "Onyxia's Lair",
+    "Molten Core",
+    "Blackwing Lair",
+    "Zul'Gurub",
+    "Ruins of Ahn'Qiraj",
+    "Temple of Ahn'Qiraj",
+    "Naxxramas",
+}
+local SYNTHETIC_ZONE_ID_BASE = 100000
+-- Exposed so the options UI can tell seeded synthetic ids from real ones
+-- (it hides the meaningless synthetic id from zone tooltips).
+DressForTheOccasion.SYNTHETIC_ZONE_ID_BASE = SYNTHETIC_ZONE_ID_BASE
 local function EnumerateZonesIntoCache()
     if configDB == nil or C_Map == nil or C_Map.GetMapChildrenInfo == nil then
         return
@@ -416,6 +460,40 @@ local function EnumerateZonesIntoCache()
 
     Visit(947)
     Visit(946)
+
+    -- Dungeon and raid maps are not exposed as tree children under the 947
+    -- and 946 roots on this client (the walk above yields world zones only),
+    -- so sweep the uiMapID range directly and record every Dungeon/Raid map
+    -- the client knows. Instances themselves are absent from GetMapInfo
+    -- entirely (see the seed list above); this sweep only catches anything
+    -- the client may expose in future updates. GetMapInfo returns nil for
+    -- unused IDs, so overshooting the range is cheap.
+    if C_Map.GetMapInfo ~= nil then
+        local UIMAP_TYPE_RAID = (Enum ~= nil and Enum.UIMapType ~= nil
+            and Enum.UIMapType.Raid) or nil
+        for mapID = 1, 5000 do
+            local info = C_Map.GetMapInfo(mapID)
+            if info ~= nil and info.name ~= nil and info.name ~= ""
+                and (info.mapType == UIMAP_TYPE_DUNGEON
+                    or (UIMAP_TYPE_RAID ~= nil
+                        and info.mapType == UIMAP_TYPE_RAID)) then
+                cache[mapID] = info.name
+            end
+        end
+    end
+
+    -- Seed the instance names: only ones the cache does not already have
+    -- (the tree walk or sweep above may know some as real maps, and the
+    -- synthetic entries seeded by earlier sessions count as present).
+    local knownNames = {}
+    for _, name in pairs(cache) do
+        knownNames[string.lower(name)] = true
+    end
+    for index, name in ipairs(SEED_ZONE_NAMES) do
+        if not knownNames[string.lower(name)] then
+            cache[SYNTHETIC_ZONE_ID_BASE + index] = name
+        end
+    end
 end
 
 local enumeratedThisSession = false
