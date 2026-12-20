@@ -70,6 +70,14 @@ living inside the Forever client's `Interface/AddOns/` path.
   so a wrong or missing seed name is collected on first visit; correcting
   a seed name in place heals the cache at its existing id, keeping old
   assignments valid.
+- `GetRealZoneText` follows the current subzone, so an instance's name is
+  reported by outdoor territory too: standing in Western Plaguelands at
+  Scholomance reported `GetRealZoneText` "Scholomance" while
+  `GetBestMapForUnit` resolved to the Western Plaguelands uiMap (observed
+  2026-12-20, with the WPL zone channels joined -- outdoors, not inside).
+  Raw zone text alone therefore cannot distinguish "at the instance door"
+  from "inside the instance"; gate instance-name matching on
+  `IsInInstance()`.
 - The options panel is a self-contained frame, not a Settings-API category:
   registering settings writes addon-owned entries into Blizzard's shared
   Settings registry, and the action bar's secure click handler reads that
@@ -135,7 +143,15 @@ living inside the Forever client's `Interface/AddOns/` path.
   then by zone name
   against `zoneCache`, so a configured zone still matches when the client
   reports a phased variant, has no best map yet, or you are inside an
-  instance (no uiMap exists for it).
+  instance (no uiMap exists for it). Outside an instance the name fallback
+  only reaches real uiMap entries (`mapID < SYNTHETIC_ZONE_ID_BASE`): the
+  outdoor territory around an instance entrance reports the instance's name
+  through `GetRealZoneText`, and letting that reach seeded/learned entries
+  fired dungeon reminders while still outdoors in the containing zone
+  (fixed 2026-12-20). Inside an instance every cache entry may match --
+  `GetRealZoneText` is the instance's own name there and the best map is
+  missing or too coarse. `/dfto debug` prints the `IsInInstance()` state
+  the matcher reads.
 - **Zone enumeration** runs once per session (3 s after the first
   `PLAYER_ENTERING_WORLD`; retried at 15 s if nothing was collected) and
   merges into `zoneCache` from four sources. World zones come from walking
