@@ -2,7 +2,19 @@
 
 ## Table of Contents
 
+- [Recent Changes](#recent-changes)
 - [Version 1.0.0](#version-100---2026-12-20)
+
+## Recent Changes
+
+### Added - unreleased
+
+- Subzone assignments: named subzones such as Booty Bay, which have no map
+  of their own on this client, are learned from the minimap subzone text as
+  you visit them outdoors. They then appear in the zone picker, a reminder
+  configured for one fires while the minimap shows that subzone, the banner
+  titles itself with the subzone while you stand in it, and `/dfto debug`
+  reports the subzone text and its cache state.
 
 ## Version 1.0.0 - 2026-12-20
 

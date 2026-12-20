@@ -70,14 +70,19 @@ living inside the Forever client's `Interface/AddOns/` path.
   so a wrong or missing seed name is collected on first visit; correcting
   a seed name in place heals the cache at its existing id, keeping old
   assignments valid.
-- `GetRealZoneText` follows the current subzone, so an instance's name is
-  reported by outdoor territory too: standing in Western Plaguelands at
-  Scholomance reported `GetRealZoneText` "Scholomance" while
-  `GetBestMapForUnit` resolved to the Western Plaguelands uiMap (observed
-  2026-12-20, with the WPL zone channels joined -- outdoors, not inside).
-  Raw zone text alone therefore cannot distinguish "at the instance door"
-  from "inside the instance"; gate instance-name matching on
-  `IsInInstance()`.
+- `GetRealZoneText` follows the zone-level area, not the minimap subzone:
+  standing in Booty Bay it reports "Stranglethorn Vale" while
+  `GetSubZoneText` reports "Booty Bay" (verified 2026-12-20). An
+  instance's name is still reported by outdoor territory at zone level:
+  standing in Western Plaguelands at Scholomance reported
+  `GetRealZoneText` "Scholomance" while `GetBestMapForUnit` resolved to
+  the Western Plaguelands uiMap (observed 2026-12-20, with the WPL zone
+  channels joined -- outdoors, not inside). Raw zone text alone therefore
+  cannot distinguish "at the instance door" from "inside the instance";
+  gate instance-name matching on `IsInInstance()`. Subzones have no uiMap
+  of their own on this client (Booty Bay never shows up through the tree
+  walk or the 1-5000 `GetMapInfo` sweep) and are learned from
+  `GetSubZoneText` at runtime instead.
 - The options panel is a self-contained frame, not a Settings-API category:
   registering settings writes addon-owned entries into Blizzard's shared
   Settings registry, and the action bar's secure click handler reads that
@@ -140,43 +145,55 @@ living inside the Forever client's `Interface/AddOns/` path.
   (generation-guarded) because best-map resolution settles slightly after
   a loading screen -- instance screens can outlast the first two, and no
   `ZONE_CHANGED` fires inside. Reminders match by resolved map ID first,
-  then by zone name
-  against `zoneCache`, so a configured zone still matches when the client
-  reports a phased variant, has no best map yet, or you are inside an
-  instance (no uiMap exists for it). Outside an instance the name fallback
-  only reaches real uiMap entries (`mapID < SYNTHETIC_ZONE_ID_BASE`): the
-  outdoor territory around an instance entrance reports the instance's name
-  through `GetRealZoneText`, and letting that reach seeded/learned entries
-  fired dungeon reminders while still outdoors in the containing zone
-  (fixed 2026-12-20). Inside an instance every cache entry may match --
-  `GetRealZoneText` is the instance's own name there and the best map is
-  missing or too coarse. `/dfto debug` prints the `IsInInstance()` state
-  the matcher reads.
+  then by zone name against `zoneCache`, so a configured zone still matches
+  when the client reports a phased variant, has no best map yet, or you are
+  inside an instance (no uiMap exists for it). Outside an instance the
+  zone-name fallback only reaches real uiMap entries
+  (`mapID < SYNTHETIC_ZONE_ID_BASE`): the outdoor territory around an
+  instance entrance reports the instance's name through `GetRealZoneText`,
+  and letting that reach seeded/learned entries fired dungeon reminders
+  while still outdoors in the containing zone (fixed 2026-12-20). Subzone
+  assignments (learned from `GetSubZoneText`, e.g. Booty Bay) match
+  outdoors through the subzone text alone -- `GetRealZoneText` ignores
+  subzones -- and never when the subzone name is also the current
+  zone-level name, which keeps an instance-door area from firing the
+  instance's reminder outdoors. Inside an instance every cache entry may
+  match -- `GetRealZoneText` is the instance's own name there and the best
+  map is missing or too coarse. `/dfto debug` prints the `IsInInstance()`
+  state the matcher reads, alongside the zone and subzone texts and the
+  subzone's cache state.
 - **Zone enumeration** runs once per session (3 s after the first
   `PLAYER_ENTERING_WORLD`; retried at 15 s if nothing was collected) and
-  merges into `zoneCache` from four sources. World zones come from walking
+  merges into `zoneCache` from five sources. World zones come from walking
   the map tree from roots 947 (Azeroth world map) and 946 (cosmic,
-  defensive), recording every `Enum.UIMapType.Zone` name and pulling in
+  defensive), recording every `Enum.UIMapType.Zone` and
+  `Enum.UIMapType.Micro` (subzone, e.g. Booty Bay) name and pulling in
   `C_Map.GetMapGroupMembersInfo` siblings (dungeon wings are sometimes not
   direct children). A direct sweep of `C_Map.GetMapInfo` over uiMapIDs
   1-5000 records any `Enum.UIMapType.Dungeon`/`UIMapType.Raid` maps, should
-  the client ever expose them. Instances have no uiMaps at all on this
+  the client ever expose them, plus every Micro map the walk missed.
+  Instances have no uiMaps at all on this
   client, so the classic dungeon and raid names are seeded from the
   `SEED_ZONE_NAMES` list under synthetic ids from 100001; seed slots are
   written unconditionally so a corrected seed name heals the cache in
-  place. Finally, instance names unknown to the cache are learned at
-  runtime from `GetRealZoneText` (`IsInInstance`-gated) under learned ids
-  from 110001. The cache merges over previous sessions and never clears;
+  place. Finally, names unknown to the cache are learned at runtime under
+  learned ids from 110001: instance names from `GetRealZoneText`
+  (`IsInInstance`-gated) and outdoor subzone names from `GetSubZoneText`
+  (outdoors-gated; subzones have no uiMap of their own on this client).
+  The cache merges over previous sessions and never clears;
   seed keys derive from list position, so the seed list is append-only.
   The picker dedupes by name keeping the lowest map ID, matching the world
   map's rule for phased duplicates.
 - **Reminder banner** shows when the current zone has a configured item the
   character is not wearing: top centre, `FULLSCREEN_DIALOG` strata, one
-  line per missing item (hyperlink for colour when cached), auto-hides
+  line per missing item (hyperlink for colour when cached), titled with the
+  subzone while the subzone matching path is live (e.g. "Booty Bay") and
+  the zone name otherwise, auto-hides
   after 15 s, X button, hidden on loading-screen zone changes. The frame is
   click-through except the close button. Identical-content evaluations
   return early *before* bumping the hide-timer generation -- reordering
   that would cancel the pending auto-hide without scheduling a new one.
+  `/dfto test` titles with the same rule.
 - **The secret say**: on `PLAYER_REGEN_DISABLED`, when the current zone has
   a configured item that is not equipped, one roll per combat entry (flag
   reset on `PLAYER_REGEN_ENABLED`) at `FORGOTTEN_OUTFIT_SAY_CHANCE` (top of
@@ -274,6 +291,13 @@ living inside the Forever client's `Interface/AddOns/` path.
   Scholomance. (Do NOT probe `C_Map.GetMapInfo(2017)`/`(2057)`: those are
   Wowhead area IDs, not uiMapIDs -- `GetMapInfo(2017)` is nil on this
   client.)
+- Subzone check: visit Booty Bay (or any named subzone) outdoors --
+  `/dfto debug` shows `GetSubZoneText: Booty Bay` and, right below it, the
+  learned cache id; the zone picker then offers the name (filter "boo").
+  Assign an item to it, unequip the item, re-enter the subzone -- the
+  banner fires; ride out into the containing zone -- it clears. Regression:
+  standing outdoors at the Scholomance entrance must not fire a Scholomance
+  reminder even if the subzone text there echoes the instance's name.
 - Test checklist: `/dfto` opens the panel (also toggles it closed);
   `/dfto help` prints the command list; `/dfto debug` dumps the live zone and
   evaluation state;

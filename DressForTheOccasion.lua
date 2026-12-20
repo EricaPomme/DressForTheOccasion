@@ -350,15 +350,21 @@ local rawZoneName = nil
 local SYNTHETIC_ZONE_ID_BASE = 100000
 DressForTheOccasion.SYNTHETIC_ZONE_ID_BASE = SYNTHETIC_ZONE_ID_BASE
 
--- Instance names the seed list lacks or got wrong are learned from the
--- client itself. Inside an instance GetBestMapForUnit resolves to nothing
--- and GetRealZoneText is the only name available, and this client's names
--- do not always match vanilla expectations. A name the cache has never
--- seen is recorded under a synthetic id in the learned range (110001+; the
--- seed list owns 100001-100999 by contract), so one visit teaches the
--- picker the client's real name for good. Dedupe is case-insensitive over
--- the whole cache, so a name that matches anything already known -- seed,
--- real map, or earlier learning -- is never recorded twice.
+-- Names the seed list lacks or got wrong are learned from the client
+-- itself, under a synthetic id in the learned range (110001+; the seed
+-- list owns 100001-100999 by contract), so one visit teaches the picker
+-- the client's real name for good. Two sources share the range: instance
+-- names, learned inside the instance from GetRealZoneText (inside an
+-- instance GetBestMapForUnit resolves to nothing and GetRealZoneText is
+-- the only name available, and this client's names do not always match
+-- vanilla expectations), and outdoor subzone names like Booty Bay, learned
+-- from GetSubZoneText by LearnOutdoorSubzoneName -- subzones have no uiMap
+-- on this client, and GetRealZoneText ignores them (it reports the
+-- zone-level area: standing in Booty Bay reports "Stranglethorn Vale").
+-- Dedupe is case-insensitive over the whole cache, so a name that matches
+-- anything already known -- seed, real map, or earlier learning -- is
+-- never recorded twice; an instance's name can therefore never become a
+-- subzone entry or the reverse.
 local LEARNED_ZONE_ID_BASE = 110000
 
 -- Record a zone name the cache has never seen under a fresh learned-range
@@ -390,6 +396,17 @@ local function FindZoneIDByName(name)
     return bestID
 end
 
+-- Case-insensitive cache membership: the same rule the reminder matching
+-- and the zone picker's dedupe use. Callers guard configDB.
+local function CacheHasZoneName(lowerName)
+    for _, cachedName in pairs(configDB.zoneCache) do
+        if string.lower(cachedName) == lowerName then
+            return true
+        end
+    end
+    return false
+end
+
 local function LearnInstanceZoneName(name)
     if configDB == nil or name == nil or name == "" then
         return
@@ -397,17 +414,42 @@ local function LearnInstanceZoneName(name)
     if IsInInstance() ~= true then
         return
     end
-    local lowerName = string.lower(name)
-    for _, cachedName in pairs(configDB.zoneCache) do
-        if string.lower(cachedName) == lowerName then
-            return
-        end
+    if not CacheHasZoneName(string.lower(name)) then
+        CacheNewZoneName(name)
     end
-    CacheNewZoneName(name)
+end
+
+-- Learn an outdoor subzone name (the minimap label: Booty Bay, Goldshire)
+-- the cache has never seen. Subzones have no uiMap on this client and
+-- GetRealZoneText ignores them, so the subzone text is the only handle on
+-- them; recording it here is what puts them in the picker and lets the
+-- matcher key on it. Gated to the outdoors so interior subzone labels stay
+-- out of the cache, and the case-insensitive dedupe keeps any name already
+-- known -- in particular the seeded instance names -- from ever becoming a
+-- subzone entry.
+local function LearnOutdoorSubzoneName(name)
+    if configDB == nil or name == nil or name == "" then
+        return
+    end
+    if IsInInstance() == true then
+        return
+    end
+    -- A zone-level name the cache lacks (an enumeration miss) must not
+    -- re-enter the cache as a subzone entry.
+    if rawZoneName ~= nil and name == rawZoneName then
+        return
+    end
+    if not CacheHasZoneName(string.lower(name)) then
+        CacheNewZoneName(name)
+    end
 end
 
 local function UpdateCurrentZone()
     rawZoneName = GetRealZoneText() or ""
+    -- Learn on every re-read: zone events and the re-check timers all come
+    -- through here, so a first visit to a subzone records it before the
+    -- matching (and the picker) needs it.
+    LearnOutdoorSubzoneName(GetSubZoneText())
     local mapID = nil
     if C_Map ~= nil and C_Map.GetBestMapForUnit ~= nil then
         mapID = C_Map.GetBestMapForUnit("player")
@@ -428,20 +470,61 @@ local function UpdateCurrentZone()
     LearnInstanceZoneName(rawZoneName)
 end
 
+-- The live subzone match key: the lowered minimap subzone name when it can
+-- carry a reminder -- outdoors, non-empty, and not also the current
+-- zone-level name (the matcher's gate, see the block comment below). Nil
+-- when subzone matching is off. Also returns the original-case subzone
+-- text for display.
+local function GetLiveSubZoneKey()
+    if IsInInstance() == true then
+        return nil
+    end
+    local subZoneText = GetSubZoneText() or ""
+    if subZoneText == "" then
+        return nil
+    end
+    local lowerSub = string.lower(subZoneText)
+    if (currentZoneName ~= nil and string.lower(currentZoneName) == lowerSub)
+        or (rawZoneName ~= nil and string.lower(rawZoneName) == lowerSub) then
+        return nil
+    end
+    return lowerSub, subZoneText
+end
+
+-- The place name the banner titles with: the subzone when the subzone
+-- matching path is live -- the player is standing in that subzone -- else
+-- the resolved zone name.
+local function GetBannerZoneLabel()
+    local _, subZoneText = GetLiveSubZoneKey()
+    if subZoneText ~= nil then
+        return subZoneText
+    end
+    return currentZoneName
+end
+
 -- Items configured for the current zone that the character is not wearing.
 -- Matches by resolved map ID first, then by zone name against the cached
 -- zone list, so a configured zone still matches while the client has no best
 -- map for the player or reports a phased variant with a different map ID.
 --
--- Outside an instance the name fallback only reaches real uiMap entries.
--- GetRealZoneText follows the current subzone, and the outdoor territory
--- around an instance entrance carries the instance's own name: standing in
--- Western Plaguelands at Scholomance reports "Scholomance" while the best
--- map is already Western Plaguelands, and letting that name reach the
--- seeded instance entries fired the dungeon's reminder outdoors. Inside an
--- instance GetRealZoneText is the instance's own name and the best map is
--- missing or too coarse, so it is the only usable name and every cache
--- entry is allowed to match.
+-- Outside an instance the zone-name fallback only reaches real uiMap
+-- entries. GetRealZoneText reports the zone-level area, and the outdoor
+-- territory around an instance entrance carries the instance's own name at
+-- that level: standing in Western Plaguelands at Scholomance reports
+-- "Scholomance" while the best map is already Western Plaguelands, and
+-- letting that name reach the seeded instance entries fired the dungeon's
+-- reminder outdoors. Inside an instance GetRealZoneText is the instance's
+-- own name and the best map is missing or too coarse, so it is the only
+-- usable name and every cache entry is allowed to match.
+--
+-- Subzones (the minimap label: Booty Bay) are a separate signal,
+-- GetSubZoneText. They have no uiMap on this client and GetRealZoneText
+-- ignores them -- in Booty Bay it reports "Stranglethorn Vale" -- so a
+-- subzone assignment can only match through the subzone text itself. That
+-- path runs outdoors only, and only while the subzone name is not also the
+-- current zone-level name: the Scholomance entrance area carries the
+-- instance's name at zone level, and if its subzone text ever echoed it,
+-- this gate keeps the dungeon's reminder from firing outdoors.
 local function GetMissingReminderItems()
     local missing = {}
     if configDB == nil then
@@ -461,6 +544,10 @@ local function GetMissingReminderItems()
         end
     end
 
+    -- The subzone path is live outdoors only, and never for a name that is
+    -- already the current zone-level name (see the block comment above).
+    local subZoneKey = GetLiveSubZoneKey()
+
     for itemID, entry in pairs(configDB.items) do
         local assigned = false
         if currentZoneMapID ~= nil and entry.zones[currentZoneMapID] then
@@ -468,8 +555,14 @@ local function GetMissingReminderItems()
         else
             for mapID in pairs(entry.zones) do
                 local cachedName = configDB.zoneCache[mapID]
-                if cachedName ~= nil and nameKeys[string.lower(cachedName)] then
-                    if inInstance or mapID < SYNTHETIC_ZONE_ID_BASE then
+                if cachedName ~= nil then
+                    local lowerName = string.lower(cachedName)
+                    if nameKeys[lowerName] then
+                        if inInstance or mapID < SYNTHETIC_ZONE_ID_BASE then
+                            assigned = true
+                            break
+                        end
+                    elseif subZoneKey ~= nil and lowerName == subZoneKey then
                         assigned = true
                         break
                     end
@@ -1031,13 +1124,19 @@ local function EnumerateZonesIntoCache()
         and Enum.UIMapType.Zone) or 3
     local UIMAP_TYPE_DUNGEON = (Enum ~= nil and Enum.UIMapType ~= nil
         and Enum.UIMapType.Dungeon) or 4
+    local UIMAP_TYPE_MICRO = (Enum ~= nil and Enum.UIMapType ~= nil
+        and Enum.UIMapType.Micro) or 5
 
     local visited = {}
     local function RecordChild(info)
         if info.mapID == nil or info.name == nil or info.name == "" then
             return
         end
-        if info.mapType == UIMAP_TYPE_ZONE or info.mapType == UIMAP_TYPE_DUNGEON then
+        -- Micro (subzone) maps such as Booty Bay are configurable places
+        -- too: they are real uiMap entries, so the outdoor name fallback is
+        -- allowed to match them when GetRealZoneText reports the subzone.
+        if info.mapType == UIMAP_TYPE_ZONE or info.mapType == UIMAP_TYPE_DUNGEON
+            or info.mapType == UIMAP_TYPE_MICRO then
             cache[info.mapID] = info.name
         end
     end
@@ -1084,10 +1183,12 @@ local function EnumerateZonesIntoCache()
     -- Dungeon and raid maps are not exposed as tree children under the 947
     -- and 946 roots on this client (the walk above yields world zones only),
     -- so sweep the uiMapID range directly and record every Dungeon/Raid map
-    -- the client knows. Instances themselves are absent from GetMapInfo
-    -- entirely (see the seed list above); this sweep only catches anything
-    -- the client may expose in future updates. GetMapInfo returns nil for
-    -- unused IDs, so overshooting the range is cheap.
+    -- the client knows. Micro (subzone) maps are swept too, as a safety net
+    -- for subzones the tree walk does not surface. Instances themselves are
+    -- absent from GetMapInfo entirely (see the seed list above); this sweep
+    -- only catches anything the client may expose in future updates.
+    -- GetMapInfo returns nil for unused IDs, so overshooting the range is
+    -- cheap.
     if C_Map.GetMapInfo ~= nil then
         local UIMAP_TYPE_RAID = (Enum ~= nil and Enum.UIMapType ~= nil
             and Enum.UIMapType.Raid) or nil
@@ -1095,6 +1196,7 @@ local function EnumerateZonesIntoCache()
             local info = C_Map.GetMapInfo(mapID)
             if info ~= nil and info.name ~= nil and info.name ~= ""
                 and (info.mapType == UIMAP_TYPE_DUNGEON
+                    or info.mapType == UIMAP_TYPE_MICRO
                     or (UIMAP_TYPE_RAID ~= nil
                         and info.mapType == UIMAP_TYPE_RAID)) then
                 cache[mapID] = info.name
@@ -1262,8 +1364,9 @@ local function EvaluateZoneState()
         return
     end
     local missing = GetMissingReminderItems()
-    if #missing > 0 and currentZoneName ~= nil and currentZoneName ~= "" then
-        ShowBanner(missing, currentZoneName)
+    local zoneLabel = GetBannerZoneLabel()
+    if #missing > 0 and zoneLabel ~= nil and zoneLabel ~= "" then
+        ShowBanner(missing, zoneLabel)
     else
         HideBanner()
     end
@@ -1307,7 +1410,9 @@ end
 local combatSayUsed = false
 
 local function ShowTestBanner()
-    local zoneName = currentZoneName
+    -- Refresh first so the label and the missing list reflect right now.
+    UpdateCurrentZone()
+    local zoneName = GetBannerZoneLabel()
     if zoneName == nil or zoneName == "" then
         zoneName = GetRealZoneText()
     end
@@ -1502,6 +1607,18 @@ slashCmdList.DRESSFORTHEOCCASION = function(msg)
         print(addonChatTag .. " debug:")
         print("  GetRealZoneText: "
             .. (rawZoneName ~= "" and rawZoneName or "<empty>"))
+        -- The minimap subzone: the only signal for places like Booty Bay,
+        -- which have no uiMap and whose name GetRealZoneText ignores.
+        local subZoneText = GetSubZoneText() or ""
+        print("  GetSubZoneText: "
+            .. (subZoneText ~= "" and subZoneText or "<empty>"))
+        if subZoneText ~= "" then
+            local subZoneID = FindZoneIDByName(subZoneText)
+            print("  subzone in cache: "
+                .. (subZoneID ~= nil
+                    and (subZoneText .. " (id " .. subZoneID .. ")")
+                    or "<not cached yet>"))
+        end
         print("  GetBestMapForUnit: "
             .. (bestMapID ~= nil and tostring(bestMapID) or "<none>"))
         -- The reminder matching reads this too: outside an instance the

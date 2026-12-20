@@ -28,7 +28,9 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
   sign in, loot something, or level up, and keeps the list current (items
   stay listed once seen, so gear in the bank remains configurable).
 - Lets you attach zones to items in the `/dfto` panel: pick from an
-  alphabetical, filterable list of every zone and dungeon in the game.
+  alphabetical, filterable list of every zone, dungeon and named subzone
+  in the game (subzones such as Booty Bay join the list as you visit
+  them).
 - When you enter or spawn into a configured zone without the item equipped,
   a large warning banner appears at the top of the screen -- one line per
   missing item, auto-hiding after 15 seconds, dismissable with its X button,
@@ -60,9 +62,10 @@ Open the panel with `/dfto`:
   alphabetically, each with an X button that removes the assignment, plus
   an **Add zone...** button.
 - **Add zone...** -- opens the zone picker: a filter box and the full
-  alphabetical zone list (zones and dungeons, deduplicated). Click a zone
-  to select it, then press **Add zone**. Zones the item already has are
-  dimmed. Escape or the close button dismisses the picker.
+  alphabetical zone list (zones, dungeons and visited subzones,
+  deduplicated). Click a zone to select it, then press **Add zone**. Zones
+  the item already has are dimmed. Escape or the close button dismisses the
+  picker.
 - **Rescan** -- re-scans bags and worn equipment immediately.
 - **Import / Export** -- opens a window for backing up, sharing, and
   restoring the configuration. The export string (one copyable line)
