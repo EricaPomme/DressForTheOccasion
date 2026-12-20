@@ -85,6 +85,9 @@ living inside the Forever client's `Interface/AddOns/` path.
   panel with both backdrops untouched). The config windows therefore use
   a solid `Interface\\Buttons\\WHITE8X8` fill tinted by
   `CONFIG_UI_BACKDROP_COLOR`, keeping the ornate DialogBox border.
+- WoW addons have no clipboard-write API: the import/export window's copy
+  flow is focus + `HighlightText()` + the user's Ctrl+C. Edit boxes do
+  paste (`Ctrl+V`) natively, so only the write side needs this dance.
 - SavedVariables (`## SavedVariablesPerCharacter: DressForTheOccasionDB`) are
   only guaranteed loaded when `ADDON_LOADED` names the addon; both files
   initialize through it. The panel reads and writes `DressForTheOccasionDB`
@@ -99,8 +102,7 @@ living inside the Forever client's `Interface/AddOns/` path.
 ## How it works
 
 - **Data model** (`DressForTheOccasionDB`, per character):
-  `configVersion`, `enabled` (master switch: banner and say),
-  `bannerEnabled`, `items = { [itemID] = { name, link, icon, zones =
+  `configVersion`, `items = { [itemID] = { name, link, icon, zones =
   { [mapID] = true }, lastSeen } }`, `zoneCache = { [mapID] = name }`,
   `ui.expanded = { [itemID] = true }`. Items persist once seen, so gear
   parked in the bank stays configurable; scans refresh `lastSeen` and fill
@@ -167,11 +169,11 @@ living inside the Forever client's `Interface/AddOns/` path.
   client blocks addon chat without a hardware event -- so zoning out in
   combat (which re-arms the roll and refires the event outside) silently
   skips, and outdoor configured zones only ever get the banner. It is
-  deliberately not exposed in the panel, and the master toggle gates it.
+  deliberately not exposed in the panel.
 - **The addon never equips anything.** Equip flows are protected and would
   taint the combat sequence; the addon only reminds.
-- **Panel**: master and banner checkboxes, item filter box (name or ID),
-  manual Rescan button, and a scroll list of items sorted alphabetically.
+- **Panel**: item filter box (name or ID), manual Rescan button, and a
+  scroll list of items sorted alphabetically.
   Each item row expands (chevron, persisted in `ui.expanded`) to its
   assigned zones alphabetically with an X remove button each, plus an
   "Add zone..." button that opens the zone picker: a separate frame with a
@@ -182,6 +184,31 @@ living inside the Forever client's `Interface/AddOns/` path.
   from `CONFIG_UI_ALPHA` and their opaque interior shade from
   `CONFIG_UI_BACKDROP_COLOR` at the top of `DressForTheOccasion_Options.lua`
   (1 is fully opaque).
+- **Import and export**: an Import / Export button beside Rescan opens a
+  third window (same construction as the others) with the export string
+  focused and pre-selected -- Ctrl+C copies it, since addons cannot write
+  the clipboard. The payload (`DFTO1:` + unpadded arithmetic base64 of a
+  checksummed record set; format documented atop the import/export section
+  of `DressForTheOccasion.lua`) carries only items that have assignments,
+  as itemID to zone-id lists, plus the name of every referenced zone
+  (learned instance ids are per character, so names are the portable
+  truth) -- with nothing assigned the export is nil and the box shows its
+  ghost hint. Item display data is refilled from the client on import.
+  Import resolves
+  zones name-first against the local cache (creating a learned entry for
+  unknown names, trusting a bare id only when the cache knows it), admits
+  every item through the same `IsUsableEquippableData` rules as the scan,
+  and parks items whose data is not cached yet in `pendingImports`
+  (completed by `ITEM_DATA_LOAD_RESULT` or the next scan's drain). Items
+  with no resolvable zones are skipped and counted, never seeded into the
+  list. Merge
+  unions onto the current config; replace wipes the item list first (the
+  backup-restore path), and either way a successful import is followed by
+  a gear scan -- the Rescan path -- so the list shows the restored
+  assignments among the character's own gear. Results report on the
+  window's status line; chat
+  stays silent. A new import discards still-pending items from an earlier
+  one.
 
 ## Code constraints
 
@@ -240,11 +267,10 @@ living inside the Forever client's `Interface/AddOns/` path.
   item's count badge updates. Enter Stratholme unequipped -- the banner
   appears within about 1.5 s and auto-hides after 15 s; equip the item --
   the banner disappears immediately. `/dfto test` still works with
-  everything equipped. Assignments, toggles, and the zone cache survive
+  everything equipped. Assignments and the zone cache survive
   `/reload`; deleting
   `WTF\Account\<account>\SavedVariables\DressForTheOccasion.lua` reseeds.
-  Master toggle off silences the banner and the say; banner toggle off
-  silences only the banner. Secret say: temporarily set
+  Secret say: temporarily set
   `FORGOTTEN_OUTFIT_SAY_CHANCE` to `1.0`, `/reload`, enter a configured
   zone unequipped, enter combat -- the say fires once; leave and re-enter
   combat -- it fires again; restore `0.10` afterwards. Transition
@@ -253,7 +279,17 @@ living inside the Forever client's `Interface/AddOns/` path.
   say silently skips; at `1.0` this deterministically exercises the path
   that used to send). No errors, and no
   `ADDON_ACTION_FORBIDDEN` blaming the addon (in particular while clicking
-  action bars in combat).
+  action bars in combat). Import/export: the Import / Export button opens
+  the window with the export string focused and pre-selected -- Ctrl+C
+  copies it; pasting the same string back and pressing Merge import
+  reports every item as imported without changing anything (union of
+  identical zones). Full restore: delete
+  `WTF\Account\<account>\SavedVariables\DressForTheOccasion.lua`,
+  `/reload`, paste the copied string, Replace import -- items and zone
+  assignments come back exactly. A garbage or truncated
+  paste reports an inline error and changes nothing; importing another
+  class's export skips its unusable items and says how many; the panel
+  reflects an import immediately.
 
 ## Tooling
 

@@ -38,7 +38,7 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
 ```text
 /dfto          toggle the configuration panel
 /dfto help     print the command list
-/dfto debug    show debug info (not yet implemented)
+/dfto debug    show debug info
 /dfto test     show a test reminder banner
 ```
 
@@ -46,9 +46,6 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
 
 Open the panel with `/dfto`:
 
-- **Enable reminders** -- the master switch. When off, no banners; the
-  addon stays idle until you turn it back on.
-- **Show zone banner** -- silences only the banner.
 - **Filter box** -- narrows the item list by name or item ID.
 - **Item rows** -- sorted alphabetically with an icon and a count of
   assigned zones. Click a row to expand it: its assigned zones are listed
@@ -59,6 +56,17 @@ Open the panel with `/dfto`:
   to select it, then press **Add zone**. Zones the item already has are
   dimmed. Escape or the close button dismisses the picker.
 - **Rescan** -- re-scans bags and worn equipment immediately.
+- **Import / Export** -- opens a window for backing up, sharing, and
+  restoring the configuration. The export string (one copyable line)
+  covers every item you have assigned zones to, with those assignments --
+  unassigned gear stays out, and with nothing assigned the box shows a
+  hint instead of a string; open the window and press **Ctrl+C** to copy.
+  Paste a string into the import
+  box: **Merge import** adds the incoming items and zones on top of what
+  you already have, **Replace import** wipes the item list first and
+  restores the export exactly (the backup-restore path). Imports apply the
+  same gear rules as scanning, so another class's configuration imports
+  with its unusable items skipped and counted on the status line.
 
 Choices persist per character in the SavedVariables file
 (`WTF\Account\<account>\SavedVariables\DressForTheOccasion.lua`), which the
@@ -118,7 +126,10 @@ The addon can only be tested in the game client:
    without the item equipped -- the banner appears and auto-hides after
    15 seconds; equipping the item dismisses it immediately.
 6. Remove the zone with the X button -- no banner in that zone anymore.
-7. Toggle **Enable reminders** off -- nothing shows or says anything.
+7. Open **Import / Export** -- the export string is pre-selected; Ctrl+C
+   copies it. Paste it back and **Merge import** -- every item reports as
+   imported and nothing changes. Delete the SavedVariables file, reload,
+   paste and **Replace import** -- the configuration comes back exactly.
 
 ## Files
 
