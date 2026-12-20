@@ -31,8 +31,6 @@ DressForTheOccasion = DressForTheOccasion or {}
 -- (SavedVariables are only guaranteed loaded then). Shape:
 --   DressForTheOccasionDB = {
 --       configVersion = 1,       -- bump when a config migration is needed
---       enabled       = true,    -- master switch: banner and the say
---       bannerEnabled = true,    -- show the zone-reminder banner
 --       items = {
 --           [itemID] = {
 --               name     = string, -- client-reported item name
@@ -57,12 +55,11 @@ local function InitializeConfig()
     if config.configVersion == nil then
         config.configVersion = 1
     end
-    if config.enabled == nil then
-        config.enabled = true
-    end
-    if config.bannerEnabled == nil then
-        config.bannerEnabled = true
-    end
+    -- Older dev configs carried the master/banner switches; both are gone
+    -- (the addon is always on), so retire the keys instead of leaving dead
+    -- fields in the saved file.
+    config.enabled = nil
+    config.bannerEnabled = nil
     if config.items == nil then
         config.items = {}
     end
@@ -1247,10 +1244,6 @@ local function EvaluateZoneState()
     if configDB == nil then
         return
     end
-    if configDB.enabled == false or configDB.bannerEnabled == false then
-        HideBanner()
-        return
-    end
     local missing = GetMissingReminderItems()
     if #missing > 0 and currentZoneName ~= nil and currentZoneName ~= "" then
         ShowBanner(missing, currentZoneName)
@@ -1417,8 +1410,8 @@ RegisterEvent("ITEM_DATA_LOAD_RESULT", function(itemID, success)
     CompletePendingImport(itemID, success)
 end)
 
--- The secret say: one roll per combat entry, gated by the master toggle and
--- the top-of-file chance (0 disables). Fires only when the current zone has
+-- The secret say: one roll per combat entry, gated by the top-of-file
+-- chance (0 disables). Fires only when the current zone has
 -- a configured item the character is not wearing, and only from inside a
 -- party or raid instance: Forever blocks addon chat sends outside instances
 -- without a hardware event, and inside them the send goes through even in
@@ -1443,7 +1436,7 @@ RegisterEvent("PLAYER_REGEN_DISABLED", function()
         return
     end
     combatSayUsed = true
-    if configDB == nil or configDB.enabled == false then
+    if configDB == nil then
         return
     end
     local missing = GetMissingReminderItems()
@@ -1525,8 +1518,9 @@ slashCmdList.DRESSFORTHEOCCASION = function(msg)
     end
 end
 
--- Shared with the options file: the Rescan button and the master/banner
--- checkboxes call these so toggles apply immediately.
+-- Shared with the options file: the Rescan button calls ScanGear so loot
+-- and rescan behave identically, and the panel's import/export window and
+-- the reminder path both go through EvaluateReminders.
 DressForTheOccasion.ScanGear = ScanGear
 DressForTheOccasion.EvaluateReminders = EvaluateZoneState
 

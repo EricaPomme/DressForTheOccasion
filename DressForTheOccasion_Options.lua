@@ -16,7 +16,7 @@
 -- ADDON_LOADED, after DressForTheOccasion.lua has initialized the config
 -- (its handler runs first because its file loads first).
 --
--- Layout: toggles and a filter box on top, then a scroll list of gear items
+-- Layout: a filter box and buttons on top, then a scroll list of gear items
 -- sorted alphabetically. Each item row is a disclosure header (chevron,
 -- icon, name, assigned-zone count); expanding it lists the item's assigned
 -- zones alphabetically, each with an X remove button, followed by an
@@ -45,8 +45,6 @@ local CONFIG_UI_BACKDROP_COLOR = { 0.10, 0.11, 0.14 }
 -- Panel state, assigned by BuildPanel on ADDON_LOADED.
 local panelFrame = nil
 local listContent = nil
-local masterCheckbox = nil
-local bannerCheckbox = nil
 local filterBox = nil
 local emptyHint = nil
 
@@ -113,28 +111,6 @@ local function AddTooltipHandler(frame, linesFn, titleFn)
     frame:SetScript("OnLeave", function()
         GameTooltip:Hide()
     end)
-end
-
--- A small standalone checkbox: plain Button plus the classic check textures,
--- so the panel does not depend on any control template.
-local function MakeCheckbox(parent)
-    local button = CreateFrame("Button", nil, parent)
-    button:SetSize(18, 18)
-    local box = button:CreateTexture(nil, "BACKGROUND")
-    box:SetAllPoints()
-    box:SetTexture("Interface\\Buttons\\UI-CheckBox-Up")
-    local check = button:CreateTexture(nil, "OVERLAY")
-    check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
-    check:SetAllPoints()
-    button.checkTexture = check
-    function button:SetCheckedState(checked)
-        self.checked = checked == true
-        self.checkTexture:SetShown(self.checked)
-    end
-    function button:GetCheckedState()
-        return self.checked
-    end
-    return button
 end
 
 local function GetItemEntry(itemID)
@@ -557,60 +533,16 @@ end
 -- Header controls
 -- ---------------------------------------------------------------------------
 
--- The static parts above the list: master toggle, banner toggle, filter
--- box, and a manual rescan button.
+-- The static parts above the list: a filter box and a manual rescan
+-- button.
 local function BuildHeaderControls(frame)
     local primer = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     primer:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -34)
     primer:SetJustifyH("LEFT")
     primer:SetText("Expand an item to assign the zones it should be worn in.")
 
-    masterCheckbox = MakeCheckbox(frame)
-    masterCheckbox:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -52)
-    local masterLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    masterLabel:SetPoint("LEFT", masterCheckbox, "RIGHT", 4, 0)
-    masterLabel:SetText("Enable reminders")
-    masterCheckbox:SetScript("OnClick", function(self)
-        local config = DressForTheOccasionDB
-        if config ~= nil then
-            config.enabled = self:GetCheckedState()
-        end
-        if DressForTheOccasion.EvaluateReminders ~= nil then
-            DressForTheOccasion.EvaluateReminders()
-        end
-    end)
-    AddTooltipHandler(masterCheckbox, function()
-        -- Deliberately vague: the combat easter egg is a secret and the
-        -- panel should not spoil it.
-        return { "The master switch. When off, no banners and the addon"
-            .. " stays idle until you turn it back on." }
-    end, function()
-        return "Enable reminders"
-    end)
-
-    bannerCheckbox = MakeCheckbox(frame)
-    bannerCheckbox:SetPoint("LEFT", masterLabel, "RIGHT", 110, 0)
-    local bannerLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    bannerLabel:SetPoint("LEFT", bannerCheckbox, "RIGHT", 4, 0)
-    bannerLabel:SetText("Show zone banner")
-    bannerCheckbox:SetScript("OnClick", function(self)
-        local config = DressForTheOccasionDB
-        if config ~= nil then
-            config.bannerEnabled = self:GetCheckedState()
-        end
-        if DressForTheOccasion.EvaluateReminders ~= nil then
-            DressForTheOccasion.EvaluateReminders()
-        end
-    end)
-    AddTooltipHandler(bannerCheckbox, function()
-        return { "Show the large reminder banner when you enter a zone"
-            .. " with unequipped gear assigned to it." }
-    end, function()
-        return "Show zone banner"
-    end)
-
     local filterLabel = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    filterLabel:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -78)
+    filterLabel:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -56)
     filterLabel:SetText("Filter:")
 
     -- Backdrops only exist on frames carrying the BackdropTemplate mixin on
@@ -650,7 +582,7 @@ local function BuildHeaderControls(frame)
         "UIPanelButtonTemplate")
     rescanButton:SetSize(80, 20)
     rescanButton:SetText("Rescan")
-    rescanButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -16, -76)
+    rescanButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -16, -54)
     rescanButton:SetScript("OnClick", function()
         if DressForTheOccasion.ScanGear ~= nil then
             DressForTheOccasion.ScanGear()
@@ -664,13 +596,6 @@ local function BuildHeaderControls(frame)
     end, function()
         return "Rescan"
     end)
-end
-
-local function UpdateToggles()
-    local config = DressForTheOccasionDB
-    masterCheckbox:SetCheckedState(config == nil or config.enabled ~= false)
-    bannerCheckbox:SetCheckedState(config == nil
-        or config.bannerEnabled ~= false)
 end
 
 -- ---------------------------------------------------------------------------
@@ -970,7 +895,6 @@ local function BuildPanel()
     frame:SetScript("OnDragStart", frame.StartMoving)
     frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
     frame:SetScript("OnShow", function()
-        UpdateToggles()
         EnsureRowsForCurrentState()
         RelayoutList()
     end)
@@ -989,7 +913,7 @@ local function BuildPanel()
 
     local scroll = CreateFrame("ScrollFrame", nil, frame,
         "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -106)
+    scroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -88)
     scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -34, 14)
 
     listContent = CreateFrame("Frame", nil, scroll)
