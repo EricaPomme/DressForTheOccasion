@@ -2,7 +2,7 @@
 ## Title: DressForTheOccasion
 ## Notes: Reminds you to equip zone-specific gear when you enter a zone that wants it. Built for WoW: Forever. Type /dfto for options.
 ## Author: EricaPomme
-## Version: 1.0.0
+## Version: 1.1.0
 ## Category: Bags & Inventory
 ## SavedVariablesPerCharacter: DressForTheOccasionDB
 ## IconTexture: Interface\Icons\inv_helmet_119

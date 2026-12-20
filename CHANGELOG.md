@@ -2,12 +2,12 @@
 
 ## Table of Contents
 
-- [Recent Changes](#recent-changes)
+- [Version 1.1.0](#version-110---2026-12-20)
 - [Version 1.0.0](#version-100---2026-12-20)
 
-## Recent Changes
+## Version 1.1.0 - 2026-12-20
 
-### Added - unreleased
+### Added - 1.1.0
 
 - Focus indication for text fields: every text field in the config UI --
   the panel and picker filter boxes and the import/export areas -- draws
@@ -21,7 +21,7 @@
   titles itself with the subzone while you stand in it, and `/dfto debug`
   reports the subzone text and its cache state.
 
-### Changed - unreleased
+### Changed - 1.1.0
 
 - The configuration panel always opens with every item row collapsed;
   row expansion is no longer remembered between sessions or across a
