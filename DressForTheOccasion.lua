@@ -218,6 +218,11 @@ end
 -- when ITEM_DATA_LOAD_RESULT fires for them, or on the next scan.
 local pendingItemData = {}
 
+-- Imported items waiting on client item data; the definition lives in the
+-- import/export section below. Forward-declared because ScanGear drains the
+-- queue on every scan.
+local CompletePendingImports
+
 -- [itemID] = true for every item currently worn. Refreshed by scans and
 -- equipment changes; the banner and the say both read it.
 local equippedItemIDs = {}
@@ -325,6 +330,7 @@ local function ScanGear()
         end
     end
     PruneUnusableGear()
+    CompletePendingImports()
     RefreshEquippedSet()
 end
 
@@ -350,6 +356,35 @@ local rawZoneName = nil
 -- real map, or earlier learning -- is never recorded twice.
 local LEARNED_ZONE_ID_BASE = 110000
 
+-- Record a zone name the cache has never seen under a fresh learned-range
+-- id. Callers dedupe first (case-insensitive, like the reminder matching).
+local function CacheNewZoneName(name)
+    local nextID = LEARNED_ZONE_ID_BASE + 1
+    while configDB.zoneCache[nextID] ~= nil do
+        nextID = nextID + 1
+    end
+    configDB.zoneCache[nextID] = name
+    return nextID
+end
+
+-- Case-insensitive cache lookup, lowest matching id wins: the same rule the
+-- zone picker's dedupe uses, so a lookup finds what the picker would offer.
+local function FindZoneIDByName(name)
+    if configDB == nil or configDB.zoneCache == nil then
+        return nil
+    end
+    local lowerName = string.lower(name)
+    local bestID = nil
+    for mapID, cachedName in pairs(configDB.zoneCache) do
+        if string.lower(cachedName) == lowerName then
+            if bestID == nil or mapID < bestID then
+                bestID = mapID
+            end
+        end
+    end
+    return bestID
+end
+
 local function LearnInstanceZoneName(name)
     if configDB == nil or name == nil or name == "" then
         return
@@ -363,11 +398,7 @@ local function LearnInstanceZoneName(name)
             return
         end
     end
-    local nextID = LEARNED_ZONE_ID_BASE + 1
-    while configDB.zoneCache[nextID] ~= nil do
-        nextID = nextID + 1
-    end
-    configDB.zoneCache[nextID] = name
+    CacheNewZoneName(name)
 end
 
 local function UpdateCurrentZone()
@@ -438,6 +469,486 @@ local function GetMissingReminderItems()
         return leftName < rightName
     end)
     return missing
+end
+
+-- ---------------------------------------------------------------------------
+-- Configuration import and export
+-- ---------------------------------------------------------------------------
+
+-- The export string is a compact text record set behind a "DFTO1:" tag and
+-- base64 (unpadded, arithmetic only -- no bit library assumptions):
+--
+--   DFTO1:<base64(checksum ";" body)>
+--
+-- The checksum is the body's byte sum mod 65536 as four hex digits, so a
+-- truncated or mangled paste fails loudly instead of importing half a
+-- config. The body reads "version;zoneCount;zoneRecords...;itemCount;
+-- itemRecords...", where a zone record is "id:byteLength:name" --
+-- the name is sliced by length and never scanned, because a zone name may
+-- contain any character including the separators -- and an item record is
+-- "itemID:zoneID,zoneID,...". Only items with at least one assignment are
+-- exported: an unassigned entry is not configuration -- any scan that sees
+-- the gear re-records it -- so exporting it would be bulk noise in the
+-- string and junk in the importer's list. Zone names ride along because
+-- learned
+-- instance ids (110001+) are assigned per character in visit order: an
+-- id-only share could attach a Stratholme assignment to a different dungeon
+-- on another character. Item display data (name, link, icon) is not
+-- exported; the client refills it on import, the same way a scan sighting
+-- does.
+
+local EXPORT_TAG = "DFTO1:"
+
+local B64_ALPHABET =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+local B64_LOOKUP = {}
+for index = 1, #B64_ALPHABET do
+    B64_LOOKUP[B64_ALPHABET:sub(index, index)] = index - 1
+end
+
+-- Bit-accumulator base64: bytes stream out through a 6-bit window and back
+-- in through an 8-bit one, so no padding characters are needed and the
+-- alphabet indexing stays plain arithmetic.
+local function EncodeBase64(text)
+    local out = {}
+    local acc = 0
+    local bits = 0
+    for i = 1, #text do
+        acc = acc * 256 + string.byte(text, i)
+        bits = bits + 8
+        while bits >= 6 do
+            bits = bits - 6
+            local group = math.floor(acc / 2 ^ bits)
+            out[#out + 1] = B64_ALPHABET:sub(group + 1, group + 1)
+            acc = acc % 2 ^ bits
+        end
+    end
+    if bits > 0 then
+        -- Fewer than six bits left: shift them up, zero-filled, into one
+        -- last character. Decode drops the same low bits, so this
+        -- round-trips.
+        local group = acc * 2 ^ (6 - bits)
+        out[#out + 1] = B64_ALPHABET:sub(group + 1, group + 1)
+    end
+    return table.concat(out)
+end
+
+local function DecodeBase64(text)
+    local out = {}
+    local acc = 0
+    local bits = 0
+    for i = 1, #text do
+        local digit = B64_LOOKUP[string.sub(text, i, i)]
+        if digit == nil then
+            return nil
+        end
+        acc = acc * 64 + digit
+        bits = bits + 6
+        if bits >= 8 then
+            bits = bits - 8
+            out[#out + 1] = string.char(math.floor(acc / 2 ^ bits) % 256)
+            acc = acc % 2 ^ bits
+        end
+    end
+    -- A whole unserved six-bit group at the end means a length base64 can
+    -- not have (1 mod 4): treat it as corruption, not trailing data.
+    if bits >= 6 then
+        return nil
+    end
+    return table.concat(out)
+end
+
+-- Byte sum mod 65536: cheap and enough to catch the paste truncation and
+-- channel mangling that actually happen to shared strings.
+local function ChecksumHex(text)
+    local sum = 0
+    for i = 1, #text do
+        sum = sum + string.byte(text, i)
+    end
+    return string.format("%04x", sum % 65536)
+end
+
+-- Serialize the current configuration, or nil before ADDON_LOADED.
+local function BuildExportString()
+    if configDB == nil or configDB.items == nil then
+        return nil
+    end
+
+    -- Names for every referenced zone. An empty string marks "id with no
+    -- cached name" so the dedupe below still works; the record exports as
+    -- a zero-length name and import falls back to the id. Only items with
+    -- at least one assignment export: an unassigned entry is not
+    -- configuration -- any scan that sees the gear re-records it -- so
+    -- exporting it would be bulk noise in the string and junk in the
+    -- importer's list.
+    local zoneNameByID = {}
+    local itemIDs = {}
+    for itemID, entry in pairs(configDB.items) do
+        local zones = entry.zones or {}
+        if next(zones) ~= nil then
+            table.insert(itemIDs, itemID)
+            for mapID in pairs(zones) do
+                if zoneNameByID[mapID] == nil then
+                    zoneNameByID[mapID] = configDB.zoneCache[mapID] or ""
+                end
+            end
+        end
+    end
+    if #itemIDs == 0 then
+        -- Nothing configured: nil rather than a payload that would restore
+        -- to an empty config, so the export box can show its empty state.
+        return nil
+    end
+    table.sort(itemIDs)
+
+    local zoneIDs = {}
+    for mapID in pairs(zoneNameByID) do
+        table.insert(zoneIDs, mapID)
+    end
+    table.sort(zoneIDs)
+
+    local body = {
+        "1",
+        tostring(#zoneIDs),
+    }
+    for _, mapID in ipairs(zoneIDs) do
+        local name = zoneNameByID[mapID]
+        table.insert(body, mapID .. ":" .. #name .. ":" .. name)
+    end
+    table.insert(body, tostring(#itemIDs))
+    for _, itemID in ipairs(itemIDs) do
+        local zoneTexts = {}
+        for mapID in pairs(configDB.items[itemID].zones or {}) do
+            table.insert(zoneTexts, mapID)
+        end
+        table.sort(zoneTexts)
+        for index, mapID in ipairs(zoneTexts) do
+            zoneTexts[index] = tostring(mapID)
+        end
+        table.insert(body, itemID .. ":" .. table.concat(zoneTexts, ","))
+    end
+    local text = table.concat(body, ";")
+    return EXPORT_TAG .. EncodeBase64(ChecksumHex(text) .. ";" .. text)
+end
+
+-- Parse the checksummed body into { zoneNames, itemZones }, or nil on any
+-- malformation. zoneNames is [exportedMapID] =
+-- name ("" when the exporter had no cached name); itemZones is [itemID] =
+-- { exportedMapID, ... }.
+local function ParseExportBody(body)
+    local pos = 1
+
+    local function nextToken()
+        local stop = string.find(body, ";", pos, true)
+        local value
+        if stop == nil then
+            value = string.sub(body, pos)
+            pos = #body + 1
+        else
+            value = string.sub(body, pos, stop - 1)
+            pos = stop + 1
+        end
+        return value
+    end
+
+    local function nextCount()
+        local value = tonumber(nextToken())
+        if value == nil or math.floor(value) ~= value or value < 0
+            or value > #body then
+            -- The upper bound keeps a corrupt count from looping: every
+            -- record needs at least a couple of bytes, so a count larger
+            -- than the body can never be satisfiable.
+            return nil
+        end
+        return value
+    end
+
+    local version = tonumber(nextToken())
+    local zoneCount = nextCount()
+    if version ~= 1 or zoneCount == nil then
+        return nil
+    end
+
+    local zoneNames = {}
+    for _ = 1, zoneCount do
+        -- The header is read colon-anchored, never ';'-delimited: the name
+        -- that follows may itself contain semicolons, and its length prefix
+        -- -- not a separator scan -- is what ends it.
+        local colon1 = string.find(body, ":", pos, true)
+        if colon1 == nil then
+            return nil
+        end
+        local mapID = tonumber(string.sub(body, pos, colon1 - 1))
+        local colon2 = string.find(body, ":", colon1 + 1, true)
+        if mapID == nil or math.floor(mapID) ~= mapID or mapID <= 0
+            or colon2 == nil then
+            return nil
+        end
+        local nameLength = tonumber(string.sub(body, colon1 + 1, colon2 - 1))
+        if nameLength == nil or math.floor(nameLength) ~= nameLength
+            or nameLength < 0 then
+            return nil
+        end
+        local name = string.sub(body, colon2 + 1,
+            colon2 + nameLength)
+        if #name ~= nameLength then
+            return nil
+        end
+        pos = colon2 + nameLength + 1
+        if pos <= #body then
+            if string.sub(body, pos, pos) ~= ";" then
+                return nil
+            end
+            pos = pos + 1
+        end
+        zoneNames[mapID] = name
+    end
+
+    local itemCount = nextCount()
+    if itemCount == nil then
+        return nil
+    end
+    local itemZones = {}
+    for _ = 1, itemCount do
+        local record = nextToken()
+        local itemIDText, zoneText = string.match(record, "^(%d+):(.*)$")
+        if itemIDText == nil or tonumber(itemIDText) == 0 then
+            return nil
+        end
+        local zones = {}
+        if zoneText ~= "" then
+            -- Strict comma split: an empty segment (a double comma, a
+            -- trailing one) is corruption, not a zero id.
+            local zonePos = 1
+            while zonePos <= #zoneText do
+                local comma = string.find(zoneText, ",", zonePos, true)
+                local part
+                if comma == nil then
+                    part = string.sub(zoneText, zonePos)
+                    zonePos = #zoneText + 1
+                else
+                    part = string.sub(zoneText, zonePos, comma - 1)
+                    zonePos = comma + 1
+                end
+                local zoneID = tonumber(part)
+                if zoneID == nil or math.floor(zoneID) ~= zoneID
+                    or zoneID <= 0 then
+                    return nil
+                end
+                table.insert(zones, zoneID)
+            end
+        end
+        itemZones[tonumber(itemIDText)] = zones
+    end
+
+    return {
+        zoneNames = zoneNames,
+        itemZones = itemZones,
+    }
+end
+
+-- Imported items whose client data was not cached yet: [itemID] =
+-- { zoneIDs = { localMapID, ... } }. Completed by ITEM_DATA_LOAD_RESULT or
+-- by the next scan's drain, with the same admission rules as recording.
+local pendingImports = {}
+
+-- Create or merge one imported item entry. Returns "imported", "rejected"
+-- (the item fails the gear rules for this character) or "pending" (the
+-- client has not loaded the item's data yet).
+local function ApplyImportedItem(itemID, localZoneIDs)
+    local name, link, _, _, requiredLevel, _, _, _, equipSlot, texture,
+        _, classID, subclassID = C_Item.GetItemInfo(itemID)
+    if name == nil then
+        return "pending"
+    end
+    if not IsUsableEquippableData(equipSlot, requiredLevel, classID,
+        subclassID) then
+        return "rejected"
+    end
+    local entry = configDB.items[itemID]
+    if entry == nil then
+        entry = { name = name, zones = {}, lastSeen = time() }
+        configDB.items[itemID] = entry
+    end
+    -- Imported zones join what is already assigned (merge semantics);
+    -- replace mode wiped the list beforehand, so a fresh entry is the
+    -- exact restore. Display data fills in like a scan sighting would.
+    for _, mapID in ipairs(localZoneIDs) do
+        entry.zones[mapID] = true
+    end
+    entry.lastSeen = time()
+    if entry.link == nil then
+        entry.link = link
+    end
+    if entry.icon == nil and texture ~= nil and texture > 0 then
+        entry.icon = texture
+    end
+    return "imported"
+end
+
+-- Drain pending imports whose item data is cached now (the scan path). A
+-- late rejection is silent: the import's status line already reported the
+-- item as waiting, and scans stay silent.
+CompletePendingImports = function()
+    if configDB == nil then
+        return
+    end
+    for itemID in pairs(pendingImports) do
+        if ApplyImportedItem(itemID, pendingImports[itemID].zoneIDs)
+            ~= "pending" then
+            pendingImports[itemID] = nil
+        end
+    end
+end
+
+-- One import's item data resolved (the event path).
+local function CompletePendingImport(itemID, success)
+    local state = pendingImports[itemID]
+    if state == nil then
+        return
+    end
+    if not success then
+        pendingImports[itemID] = nil
+        return
+    end
+    if ApplyImportedItem(itemID, state.zoneIDs) ~= "pending" then
+        pendingImports[itemID] = nil
+    end
+end
+
+-- Apply an export string. mode is "merge" (union onto the current config)
+-- or "replace" (wipe the item list first, then apply). Returns ok and a
+-- status line for the import window; nothing is applied on a failure.
+local function ImportFromString(text, mode)
+    if configDB == nil then
+        return false, "The configuration is not loaded yet."
+    end
+    if mode ~= "merge" and mode ~= "replace" then
+        return false, "Unknown import mode."
+    end
+    if type(text) ~= "string" or string.gsub(text, "%s", "") == "" then
+        return false, "Paste an export string first."
+    end
+    local flat = string.gsub(text, "%s", "")
+    if string.sub(flat, 1, #EXPORT_TAG) ~= EXPORT_TAG then
+        return false, "Not a DressForTheOccasion export string."
+    end
+    local payload = DecodeBase64(string.sub(flat, #EXPORT_TAG + 1))
+    if payload == nil or #payload < 6 or string.sub(payload, 5, 5) ~= ";" then
+        return false, "Not a DressForTheOccasion export string."
+    end
+    if ChecksumHex(string.sub(payload, 6))
+        ~= string.lower(string.sub(payload, 1, 4)) then
+        return false, "Checksum mismatch: the string is damaged or incomplete."
+    end
+    local parsed = ParseExportBody(string.sub(payload, 6))
+    if parsed == nil then
+        return false, "Not a DressForTheOccasion export string."
+    end
+
+    -- Zones resolve first: item upserts need this character's ids, and
+    -- resolving may add learned cache entries.
+    local resolvedZones = {}
+    local zonesDropped = 0
+    for exportedID, exportedName in pairs(parsed.zoneNames) do
+        local localID = nil
+        if exportedName ~= "" then
+            -- A known name wins: learned ids are per character, so the
+            -- exported id is only a hint.
+            localID = FindZoneIDByName(exportedName)
+            if localID == nil then
+                localID = CacheNewZoneName(exportedName)
+            end
+        elseif configDB.zoneCache[exportedID] ~= nil then
+            -- No name to fall back on: trust the id only when this client
+            -- knows it. An unknown bare id could be another character's
+            -- learned id, and trusting it could attach the assignment to
+            -- a different zone.
+            localID = exportedID
+        end
+        resolvedZones[exportedID] = localID
+        if localID == nil then
+            zonesDropped = zonesDropped + 1
+        end
+    end
+
+    -- Replace is the backup-restore path: wipe the item list before
+    -- anything is applied. Merge keeps existing entries.
+    if mode == "replace" then
+        for itemID in pairs(configDB.items) do
+            configDB.items[itemID] = nil
+        end
+    end
+
+    -- A new import supersedes any still-pending items from an earlier one.
+    for itemID in pairs(pendingImports) do
+        pendingImports[itemID] = nil
+    end
+
+    local importedCount = 0
+    local rejectedCount = 0
+    local pendingCount = 0
+    for itemID, exportedZones in pairs(parsed.itemZones) do
+        local localZoneIDs = {}
+        for _, exportedZoneID in ipairs(exportedZones) do
+            if resolvedZones[exportedZoneID] ~= nil then
+                table.insert(localZoneIDs, resolvedZones[exportedZoneID])
+            end
+        end
+        if #localZoneIDs == 0 then
+            -- Nothing configurable came through for this item: no payload
+            -- zones, or every zone dropped. An entry without assignments
+            -- is not configuration, so it is skipped rather than seeded
+            -- into the list; an existing entry is left untouched.
+            rejectedCount = rejectedCount + 1
+        else
+            local result = ApplyImportedItem(itemID, localZoneIDs)
+            if result == "imported" then
+                importedCount = importedCount + 1
+            elseif result == "rejected" then
+                rejectedCount = rejectedCount + 1
+            else
+                pendingCount = pendingCount + 1
+                pendingImports[itemID] = { zoneIDs = localZoneIDs }
+                if C_Item.RequestLoadItemDataByID ~= nil then
+                    C_Item.RequestLoadItemDataByID(itemID)
+                end
+            end
+        end
+    end
+
+    local function CountText(count, singular, plural)
+        if count == 1 then
+            return "1 " .. singular
+        end
+        return count .. " " .. plural
+    end
+
+    local parts = {}
+    if importedCount + pendingCount == 0 and rejectedCount == 0 then
+        parts[1] = "No items in the export."
+    else
+        local importedText = CountText(importedCount, "item", "items")
+        if pendingCount > 0 then
+            importedText = importedText .. " ("
+                .. CountText(pendingCount, "item", "items")
+                .. " waiting for item data)"
+        end
+        parts[1] = "Imported " .. importedText .. ", skipped "
+            .. CountText(rejectedCount, "item", "items") .. "."
+    end
+    if zonesDropped > 0 then
+        parts[2] = CountText(zonesDropped, "unknown zone was",
+            "unknown zones were") .. " dropped."
+    end
+
+    -- Toggles or assignments may have changed: refresh the reminder state.
+    if DressForTheOccasion.EvaluateReminders ~= nil then
+        DressForTheOccasion.EvaluateReminders()
+    end
+
+    return true, table.concat(parts, " ")
 end
 
 -- ---------------------------------------------------------------------------
@@ -893,16 +1404,17 @@ RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
     ScheduleZoneRecheck()
 end)
 
--- Item data requested by a scan resolved: re-check just that item.
+-- Item data requested by a scan or an import resolved: re-check the scan's
+-- pending item, and complete any imported item waiting on the same load.
 RegisterEvent("ITEM_DATA_LOAD_RESULT", function(itemID, success)
-    if not pendingItemData[itemID] then
-        return
+    if pendingItemData[itemID] then
+        if success then
+            RecordGearItem(itemID)
+        else
+            pendingItemData[itemID] = nil
+        end
     end
-    if success then
-        RecordGearItem(itemID)
-    else
-        pendingItemData[itemID] = nil
-    end
+    CompletePendingImport(itemID, success)
 end)
 
 -- The secret say: one roll per combat entry, gated by the master toggle and
@@ -1017,3 +1529,7 @@ end
 -- checkboxes call these so toggles apply immediately.
 DressForTheOccasion.ScanGear = ScanGear
 DressForTheOccasion.EvaluateReminders = EvaluateZoneState
+
+-- Shared with the options file's import/export window.
+DressForTheOccasion.BuildExportString = BuildExportString
+DressForTheOccasion.ImportFromString = ImportFromString
