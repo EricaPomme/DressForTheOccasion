@@ -1,6 +1,6 @@
 # DressForTheOccasion
 
-WoW **Forever (1.60.1)** addon that reminds you to equip location-specific
+WoW **Forever** addon that reminds you to equip location-specific
 gear when you enter a zone that wants it ("wear the Argent Dawn Commission
 in Stratholme"). The core lives in `DressForTheOccasion.lua` (gear scan,
 zone detection and enumeration, reminder banner, the secret say, slash
@@ -30,8 +30,9 @@ living inside the Forever client's `Interface/AddOns/` path.
   <https://worldofwarcraft.blizzard.com/en-us/forever> -- never mistake it for
   a private server or a custom client; Blizzard bug fixes and addon
   restrictions apply (an in-game `/bug` report reaches Blizzard QA).
-- Forever (codename Camelot) is a **Mainline-family client**: UI codebase is
-  roughly retail 12.1.5. `## Interface: 16001`; verify in-game with
+- Forever is a **Mainline-family client**: the UI codebase follows the
+  modern retail line. The TOC's `## Interface` must match the running
+  client's build; verify in-game with
   `/run print((select(4, GetBuildInfo())))`.
 - Legacy bare globals are gone: use `C_Item.GetItemInfo`, `C_Container.*`,
   `C_Timer.*`, `C_Map.*`. Never call bare `GetItemInfo` /
@@ -249,7 +250,8 @@ living inside the Forever client's `Interface/AddOns/` path.
   require loading it in WoW (restart, or `/reload` after editing Lua/TOC).
 - Watch for the standard Lua error frame; the client rejects some mistakes
   silently at load.
-- `/run print((select(4, GetBuildInfo())))` should print `16001`.
+- `/run print((select(4, GetBuildInfo())))` prints the client's interface
+  build, which must match the `## Interface` value in `DressForTheOccasion.toc`.
 - Zone cache spot check: `/run for id, n in
   pairs(DressForTheOccasionDB.zoneCache) do if n:find("Strath") or
   n:find("Schol") then print(id, n) end end` should list Stratholme and

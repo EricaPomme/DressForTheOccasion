@@ -15,7 +15,7 @@ to put on.
 - [Verifying in game](#verifying-in-game)
 - [Files](#files)
 
-Built for **WoW: Forever (1.60.1)** -- Blizzard's third WoW version alongside
+Built for **WoW: Forever** -- Blizzard's third WoW version alongside
 retail and Classic. Forever is a Mainline-family client, so the addon uses
 the modern `C_Item` / `C_Container` / `C_Map` API.
 
@@ -116,7 +116,8 @@ Then restart the client or `/reload`.
 
 The addon can only be tested in the game client:
 
-1. `/run print((select(4, GetBuildInfo())))` should print `16001`.
+1. `/run print((select(4, GetBuildInfo())))` prints the client's interface
+   build, which must match the TOC's `## Interface` value.
 2. Restart or `/reload` -- no Lua error frame, "DressForTheOccasion" listed
    as loaded.
 3. `/dfto` opens the panel; `/dfto help` prints the commands; `/dfto test`
@@ -137,6 +138,6 @@ The addon can only be tested in the game client:
 | --- | --- |
 | `DressForTheOccasion.lua` | Gear scan, zone detection and enumeration, reminder banner, slash commands |
 | `DressForTheOccasion_Options.lua` | Configuration panel and zone picker bound to the saved config |
-| `DressForTheOccasion.toc` | Addon manifest (`## Interface: 16001`, `## SavedVariablesPerCharacter`) |
+| `DressForTheOccasion.toc` | Addon manifest (`## Interface`, `## SavedVariablesPerCharacter`) |
 | `install.ps1` / `pack.ps1` / `cleanup.ps1` | Distribution scripts (see [Install](#install)) |
 | `AGENTS.md` | Notes for agent contributors: client facts, internals, verification checklist |

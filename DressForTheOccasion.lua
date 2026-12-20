@@ -1,5 +1,5 @@
 -- DressForTheOccasion: reminds you to equip location-specific gear when you
--- enter a zone that wants it, on WoW Forever (1.60.1).
+-- enter a zone that wants it, on WoW Forever.
 --
 -- The addon scans bags and worn equipment for usable, equippable gear, lets
 -- you attach zones to items through the /dfto panel ("wear the Argent Dawn
