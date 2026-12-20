@@ -7,8 +7,10 @@
 -- of the screen when you enter or spawn into a configured zone without that
 -- item equipped.
 --
--- It never equips anything itself: equip flows are protected and would taint
--- the combat sequence, so the addon only reminds. Configuration lives in
+-- The only equip path is the reminder banner: clicking it equips the wired
+-- item from the bags through the ordinary bag-use API, outside combat only --
+-- equip flows are protected inside combat lockdown and would taint the
+-- combat sequence, so the click never runs there. Configuration lives in
 -- DressForTheOccasionDB (SavedVariablesPerCharacter, because gear is per
 -- character) and is edited through the panel in
 -- DressForTheOccasion_Options.lua.
@@ -679,8 +681,10 @@ end
 -- matching the current location -- configuration-based, regardless of
 -- equipped state. Inside an instance GetRealZoneText names the instance,
 -- so specific instance assignments cover it; outdoors the same paths as
--- always decide coverage. Returns the missing entries and whether the
--- location is covered (the second value is what /dfto debug reports).
+-- always decide coverage. Returns the missing records -- { itemID, entry }
+-- pairs, the id riding beside the entry because the entry itself is keyed by
+-- it in configDB.items -- and whether the location is covered (the second
+-- value is what /dfto debug reports).
 local function GetMissingReminderItems()
     local missing = {}
     if configDB == nil then
@@ -734,7 +738,7 @@ local function GetMissingReminderItems()
         if assigned then
             zoneCovered = true
             if not equippedItemIDs[itemID] then
-                table.insert(missing, entry)
+                table.insert(missing, { itemID = itemID, entry = entry })
             end
         end
     end
@@ -753,7 +757,8 @@ local function GetMissingReminderItems()
                 if not equippedItemIDs[itemID] then
                     for zoneID in pairs(entry.zones) do
                         if applyingByID[zoneID] then
-                            table.insert(missing, entry)
+                            table.insert(missing,
+                                { itemID = itemID, entry = entry })
                             break
                         end
                     end
@@ -763,8 +768,8 @@ local function GetMissingReminderItems()
     end
 
     table.sort(missing, function(left, right)
-        local leftName = left.name or ""
-        local rightName = right.name or ""
+        local leftName = left.entry.name or ""
+        local rightName = right.entry.name or ""
         return leftName < rightName
     end)
     return missing, zoneCovered
@@ -1451,14 +1456,32 @@ local bannerFrame = nil
 local bannerLines = {}
 local bannerGeneration = 0
 local bannerSignature = nil
+-- The click wiring: bannerWiredID is the itemID a banner click will try to
+-- equip -- the first not-yet-attempted item in the missing sequence -- and
+-- bannerAttempted holds the itemIDs already tried this banner cycle. Once
+-- every firing item has been attempted and some are still missing (two
+-- trinkets for one zone: the next equip can only displace the previous one),
+-- the wiring stays nil and the banner goes inert; the user finishes manually.
+local bannerWiredID = nil
+local bannerAttempted = {}
+
+-- Forward-declared: BuildBanner's click handler runs it, but the body needs
+-- EvaluateZoneState (defined below) for the not-in-bags path, so it is
+-- assigned after that definition.
+local AttemptEquipBannerItem
 
 local BANNER_AUTO_HIDE_SECONDS = 15
 local BANNER_LINE_HEIGHT = 20
 
 local function HideBanner()
-    -- Bump the generation so a pending auto-hide no longer matches.
+    -- Bump the generation so a pending auto-hide no longer matches, and end
+    -- the equip cycle: anything shown after this starts its sequence over.
+    -- (ShowBanner also resets on a fresh appearance, which covers the
+    -- auto-hide path that hides the frame without coming through here.)
     bannerGeneration = bannerGeneration + 1
     bannerSignature = nil
+    bannerWiredID = nil
+    bannerAttempted = {}
     if bannerFrame ~= nil then
         bannerFrame:Hide()
     end
@@ -1472,9 +1495,19 @@ local function BuildBanner()
     frame:SetFrameStrata("FULLSCREEN_DIALOG")
     frame:SetToplevel(true)
     frame:SetClampedToScreen(true)
-    -- Clicks pass through the banner itself; only the close button takes
-    -- input, so the reminder never blocks play.
-    frame:EnableMouse(false)
+    -- The banner body takes mouse input: clicking it attempts to equip the
+    -- wired item (AttemptEquipBannerItem, assigned below EvaluateZoneState).
+    -- The click itself is the hardware event that lets the bag use through,
+    -- and the in-combat gate inside the attempt keeps every equip outside
+    -- combat lockdown, so nothing protected is ever reached tainted. The
+    -- close button keeps its own handler; a click on it never reaches this
+    -- script.
+    frame:EnableMouse(true)
+    frame:SetScript("OnMouseUp", function(_, button)
+        if button == "LeftButton" then
+            AttemptEquipBannerItem()
+        end
+    end)
     frame:SetBackdrop({
         bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
         edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -1507,15 +1540,34 @@ local function ShowBanner(missingEntries, zoneName)
         BuildBanner()
     end
 
+    -- A banner appearing after the frame was hidden starts its equip cycle
+    -- over: items attempted in the previous cycle are offered again.
+    if not bannerFrame:IsShown() then
+        bannerAttempted = {}
+    end
+
+    -- Wire the click to the first not-yet-attempted item in the sequence.
+    -- Records without an itemID (the /dfto test sample) never wire.
+    bannerWiredID = nil
+    for _, record in ipairs(missingEntries) do
+        if record.itemID ~= nil and not bannerAttempted[record.itemID] then
+            bannerWiredID = record.itemID
+            break
+        end
+    end
+
     -- Skip identical rebuilds so recurring evaluations do not restart the
-    -- auto-hide timer (or flicker) while the banner is already up. This
-    -- check must run before the generation bump: bumping first would leave
-    -- the running timer invalidated and no new one scheduled.
+    -- auto-hide timer (or flicker) while the banner is already up. The wired
+    -- id rides in the signature: a wiring change must rebuild even when the
+    -- missing names are unchanged. This check must run before the generation
+    -- bump: bumping first would leave the running timer invalidated and no
+    -- new one scheduled.
     local names = {}
-    for _, entry in ipairs(missingEntries) do
-        table.insert(names, entry.name or "?")
+    for _, record in ipairs(missingEntries) do
+        table.insert(names, record.entry.name or "?")
     end
     local signature = table.concat(names, "|") .. "#" .. tostring(zoneName)
+        .. "#" .. tostring(bannerWiredID)
     if bannerFrame:IsShown() and signature == bannerSignature then
         return
     end
@@ -1528,7 +1580,7 @@ local function ShowBanner(missingEntries, zoneName)
         :SetText("Dress for the occasion! (" .. zoneName .. ")")
 
     local width = bannerFrame.titleText:GetStringWidth() + 70
-    for index, entry in ipairs(missingEntries) do
+    for index, record in ipairs(missingEntries) do
         local line = bannerLines[index]
         if line == nil then
             line = bannerFrame:CreateFontString(nil, "OVERLAY",
@@ -1537,7 +1589,19 @@ local function ShowBanner(missingEntries, zoneName)
         end
         line:SetPoint("TOP", bannerFrame, "TOP", 0,
             -30 - BANNER_LINE_HEIGHT * (index - 1))
-        line:SetText("Equip: " .. (entry.link or entry.name or "an item"))
+        -- The wired line announces itself -- gold, with a click hint -- so
+        -- the user always knows what clicking the banner will equip. Other
+        -- lines keep the plain reminder (their colour is restored
+        -- explicitly: these FontStrings are reused between displays).
+        local entry = record.entry
+        if record.itemID ~= nil and record.itemID == bannerWiredID then
+            line:SetText("Click to equip: "
+                .. (entry.link or entry.name or "an item"))
+            line:SetTextColor(1, 0.85, 0.4)
+        else
+            line:SetText("Equip: " .. (entry.link or entry.name or "an item"))
+            line:SetTextColor(1, 1, 1)
+        end
         width = math.max(width, line:GetStringWidth() + 70)
         line:Show()
     end
@@ -1577,6 +1641,41 @@ local function EvaluateZoneState()
         -- an already hidden banner every second.
         HideBanner()
     end
+end
+
+-- The banner click's equip attempt, assigned to the forward declaration up
+-- in the banner section. It runs from the banner's OnMouseUp, so it executes
+-- on a hardware event -- the condition that lets the ordinary bag use
+-- through -- and the combat gate keeps it out of combat lockdown, where
+-- equipment changes are protected and an addon call would be blocked with
+-- ADDON_ACTION_FORBIDDEN (and would taint). Silent by design: banner logic
+-- never talks in chat.
+AttemptEquipBannerItem = function()
+    if bannerWiredID == nil or InCombatLockdown() then
+        return
+    end
+    if C_Container == nil or C_Container.UseContainerItem == nil then
+        return
+    end
+    for _, container in ipairs(GetScanBagIndexes()) do
+        local numSlots = C_Container.GetContainerNumSlots(container)
+        for slot = 1, numSlots do
+            local itemInfo = C_Container.GetContainerItemInfo(container, slot)
+            if itemInfo ~= nil and itemInfo.itemID == bannerWiredID then
+                -- The attempt is spent whether the equip lands or not: a
+                -- silent refusal must not loop the sequence back onto the
+                -- same item. A successful use fires PLAYER_EQUIPMENT_CHANGED,
+                -- which re-evaluates and re-wires the banner.
+                bannerAttempted[bannerWiredID] = true
+                C_Container.UseContainerItem(container, slot)
+                return
+            end
+        end
+    end
+    -- Not in the player's bags (parked in the bank, or gone): no event will
+    -- follow, so re-evaluate now to advance the wiring past this item.
+    bannerAttempted[bannerWiredID] = true
+    EvaluateZoneState()
 end
 
 -- Map data can lag a zone change (best-map resolution settles slightly
@@ -1645,7 +1744,10 @@ local function ShowTestBanner()
     -- back to the classic example so the banner is never empty.
     local missing = GetMissingReminderItems()
     if #missing == 0 then
-        missing = { { name = "Argent Dawn Commission" } }
+        -- The sample carries no itemID, so the banner's click wiring stays
+        -- off and the test banner never equips anything.
+        missing = { { itemID = nil,
+            entry = { name = "Argent Dawn Commission" } } }
     end
     ShowBanner(missing, zoneName)
 end
@@ -1791,10 +1893,10 @@ RegisterEvent("PLAYER_REGEN_DISABLED", function()
     if math.random() >= FORGOTTEN_OUTFIT_SAY_CHANCE then
         return
     end
-    local entry = missing[math.random(#missing)]
+    local record = missing[math.random(#missing)]
     SendChatMessage("I'm so silly! I forgot to dress for the occasion! "
         .. (currentZoneName or "this place") .. "? Without my "
-        .. (entry.name or "gear") .. " equipped?", "SAY")
+        .. (record.entry.name or "gear") .. " equipped?", "SAY")
 end)
 
 RegisterEvent("PLAYER_REGEN_ENABLED", function()
@@ -1894,8 +1996,8 @@ slashCmdList.DRESSFORTHEOCCASION = function(msg)
             print("  reminders for this zone: (none)")
         else
             local names = {}
-            for _, entry in ipairs(missing) do
-                table.insert(names, entry.name or "?")
+            for _, record in ipairs(missing) do
+                table.insert(names, record.entry.name or "?")
             end
             print("  reminders for this zone: "
                 .. table.concat(names, ", "))

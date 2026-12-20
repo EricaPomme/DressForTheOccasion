@@ -24,6 +24,16 @@
   quality palette, falling back to the quality stored in the item's link
   for gear whose data is not loaded yet.
 
+- Click-to-equip on the reminder banner: the banner body is now clickable
+  and wired to the first missing item in the sequence (that line reads
+  "Click to equip:" in gold). A click equips the wired item from your bags
+  through the ordinary bag-use API -- clicks are ignored in combat, so no
+  protected path is ever touched -- and the banner re-wires to the next
+  reminder on the following evaluation. Items already attempted this
+  banner cycle are skipped, so a reminder that can only swap with itself
+  (two trinkets for one zone) leaves the banner inert for you to finish
+  by hand.
+
 ## Version 1.1.0 - 2026-12-20
 
 ### Added - 1.1.0

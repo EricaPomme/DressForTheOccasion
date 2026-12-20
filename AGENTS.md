@@ -223,11 +223,26 @@ living inside the Forever client's `Interface/AddOns/` path.
   line per missing item (hyperlink for colour when cached), titled with the
   subzone while the subzone matching path is live (e.g. "Booty Bay") and
   the zone name otherwise, auto-hides
-  after 15 s, X button, hidden on loading-screen zone changes. The frame is
-  click-through except the close button. Identical-content evaluations
+  after 15 s, X button, hidden on loading-screen zone changes. The body
+  takes clicks and is wired to the first not-yet-attempted missing item in
+  the alphabetical sequence -- that line reads "Click to equip:" in gold,
+  the rest stay plain -- and a click equips the wired item from the bags
+  via `C_Container.UseContainerItem`, gated on `InCombatLockdown()` (the
+  click itself is the hardware event that lets the bag use through). The
+  following `PLAYER_EQUIPMENT_CHANGED` evaluation re-wires the banner to
+  the next item; items already attempted this banner cycle are skipped, so
+  once everything firing has been attempted and some are still missing
+  (two trinkets for one zone: the next equip can only displace the previous
+  one) the banner goes inert until it hides or freshly reappears. The wired
+  id rides in the rebuild signature, and a fresh appearance (after auto-hide
+  or a hide) resets the cycle. Failed clicks are silent: no wiring, combat,
+  or an item that is not in the player's bags (bank-only) all just do
+  nothing, and a not-in-bags attempt advances the wiring past the item.
+  Identical-content evaluations
   return early *before* bumping the hide-timer generation -- reordering
   that would cancel the pending auto-hide without scheduling a new one.
-  `/dfto test` titles with the same rule.
+  `/dfto test` titles with the same rule and never wires (its sample entry
+  has no itemID).
 - **The secret say**: on `PLAYER_REGEN_DISABLED`, when the current zone has
   a configured item that is not equipped, one roll per combat entry (flag
   reset on `PLAYER_REGEN_ENABLED`) at `FORGOTTEN_OUTFIT_SAY_CHANCE` (top of
@@ -238,8 +253,12 @@ living inside the Forever client's `Interface/AddOns/` path.
   combat (which re-arms the roll and refires the event outside) silently
   skips, and outdoor configured zones only ever get the banner. It is
   deliberately not exposed in the panel.
-- **The addon never equips anything.** Equip flows are protected and would
-  taint the combat sequence; the addon only reminds.
+- **The only equip path is the banner click.** Equipping runs through
+  `C_Container.UseContainerItem` from the banner's own `OnMouseUp` -- a
+  hardware event, which is what lets the bag use through -- and is gated on
+  `InCombatLockdown()`, so no equip is ever attempted inside combat lockdown
+  (where equipment changes are protected and an addon call would fail with
+  `ADDON_ACTION_FORBIDDEN` and taint). Nothing else equips, moves, or sells.
 - **Panel**: item filter box (name or ID), manual Rescan button, and a
   scroll list of items sorted alphabetically.
   Item names render in the item's rarity colour (`C_Item.GetItemQualityColor`
@@ -372,7 +391,18 @@ living inside the Forever client's `Interface/AddOns/` path.
   select and Add zone -- the assignment appears with an X button and the
   item's count badge updates. Enter Stratholme unequipped -- the banner
   appears within about 1.5 s and auto-hides after 15 s; equip the item --
-  the banner disappears immediately. `/dfto test` still works with
+  the banner disappears immediately. Banner click: with the banner up and
+  the item in your bags, click the banner body -- the item equips and the
+  gold "Click to equip:" line advances to the next missing item (or the
+  banner hides when the last one lands), with no
+  `ADDON_ACTION_FORBIDDEN`. Click during combat -- nothing happens and no
+  error. An item parked in the bank: the click advances the wiring past it
+  instead of equipping. Two trinkets assigned to one zone with both
+  trinket slots full: after both have been clicked the banner goes inert
+  (plain lines again) rather than swapping one for the other forever; a
+  fresh appearance after auto-hide starts the cycle over. `/dfto test`'s
+  banner never wires, so clicking it does nothing, and the close button
+  still dismisses without equipping. `/dfto test` still works with
   everything equipped. Assignments and the zone cache survive
   `/reload`; deleting
   `WTF\Account\<account>\SavedVariables\DressForTheOccasion.lua` reseeds.

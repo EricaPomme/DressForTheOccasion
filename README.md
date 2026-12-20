@@ -40,8 +40,13 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
   a large warning banner appears at the top of the screen -- one line per
   missing item, auto-hiding after 15 seconds, dismissable with its X button,
   and it clears itself the moment you equip the item.
-- Never equips anything for you: it is a reminder, not an auto-equipper, so
-  there is no protected-function taint to worry about.
+- Only equips when you tell it to: the banner never acts on its own, but
+  clicking it equips the wired item from your bags -- one click per item,
+  the wiring advancing through the reminder sequence (the gold
+  "Click to equip:" line names it). Clicks are ignored in combat, so no
+  protected path is ever touched, and a reminder that can only swap with
+  itself (two trinkets for one zone) leaves the banner inert for you to
+  finish by hand.
 
 ## Slash commands
 
@@ -150,7 +155,10 @@ The addon can only be tested in the game client:
 4. Loot or equip some gear -- it appears in the list.
 5. Expand an item, add a zone through the picker, then enter that zone
    without the item equipped -- the banner appears and auto-hides after
-   15 seconds; equipping the item dismisses it immediately.
+   15 seconds; equipping the item dismisses it immediately. Click the
+   banner body instead -- the item equips from your bags and the gold
+   "Click to equip:" line advances to the next reminder (clicks do nothing
+   in combat).
 6. Remove the zone with the X button -- no banner in that zone anymore.
 7. Assign **\<Any Outdoor Area\>** to an item (the picker's pinned top
    row) -- the banner appears in outdoor zones that no item is assigned
@@ -177,9 +185,10 @@ While a human is responsible for the design, overall architecture, and
 testing of this project, AI was used to produce the codebase.
 
 This project is a hobby addon offered as-is, with no warranty of any kind:
-use it at your own risk. It only reads your bags and shows reminders -- it
-never equips, moves, or sells anything -- so it cannot lose you an item or
-your coin.
+use it at your own risk. It only reads your bags, shows reminders, and --
+when you click the reminder banner -- equips the item the banner names,
+out of combat only. It never moves, sells, or deletes anything on its own
+initiative, so it cannot lose you an item or your coin.
 
 This project is unofficial and not affiliated with or endorsed by Blizzard
 Entertainment.
