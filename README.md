@@ -14,6 +14,7 @@ to put on.
 - [Install](#install)
 - [Verifying in game](#verifying-in-game)
 - [Files](#files)
+- [AI Advisory / Warranty](#ai-advisory--warranty)
 
 Built for **WoW: Forever** -- Blizzard's third WoW version alongside
 retail and Classic. Forever is a Mainline-family client, so the addon uses
@@ -141,3 +142,16 @@ The addon can only be tested in the game client:
 | `DressForTheOccasion.toc` | Addon manifest (`## Interface`, `## SavedVariablesPerCharacter`) |
 | `install.ps1` / `pack.ps1` / `cleanup.ps1` | Distribution scripts (see [Install](#install)) |
 | `AGENTS.md` | Notes for agent contributors: client facts, internals, verification checklist |
+
+## AI Advisory / Warranty
+
+While a human is responsible for the design, overall architecture, and
+testing of this project, AI was used to produce the codebase.
+
+This project is a hobby addon offered as-is, with no warranty of any kind:
+use it at your own risk. It only reads your bags and shows reminders -- it
+never equips, moves, or sells anything -- so it cannot lose you an item or
+your coin.
+
+This project is unofficial and not affiliated with or endorsed by Blizzard
+Entertainment.
