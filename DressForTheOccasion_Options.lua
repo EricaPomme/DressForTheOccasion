@@ -519,6 +519,22 @@ function RelayoutList()
         end
     end
 
+    -- Items pruned from the config (the scan drops entries the current
+    -- rules no longer admit) must not leave ghost rows behind: hide their
+    -- pooled frames so the layout stays the single source of truth.
+    for itemID, row in pairs(itemRows) do
+        if GetItemEntry(itemID) == nil then
+            row:Hide()
+            for _, zoneRow in pairs(zoneRows[itemID] or {}) do
+                zoneRow:Hide()
+            end
+            local addRow = addZoneRows[itemID]
+            if addRow ~= nil then
+                addRow:Hide()
+            end
+        end
+    end
+
     -- Empty states: nothing scanned yet, or a filter that matches nothing.
     if visibleRows == 0 then
         if filterActive then

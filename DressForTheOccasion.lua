@@ -82,14 +82,37 @@ end
 -- Gear scanning
 -- ---------------------------------------------------------------------------
 
--- Inventory types that are technically equippable but are not gear a player
--- would be reminded to wear: bags and quivers equip into bag slots, and
--- anything marked non-equip has no equipment slot at all. Every other
--- non-empty inventory type counts as gear.
-local nonGearInventoryTypes = {
-    INVTYPE_BAG = true,
-    INVTYPE_QUIVER = true,
-    INVTYPE_NON_EQUIP = true,
+-- The equipLoc tokens that count as worn gear, matched literally. The
+-- INVTYPE_* globals are localized display strings ("Bag", "Trinket"), not
+-- these tokens, so a table keyed with them never matches -- that bug once
+-- admitted every item with a non-empty equipLoc, tools and quest items
+-- included. Bags, quivers, ammo and non-equip slots are deliberately
+-- absent: they are not worn gear.
+local equipSlotWhitelist = {
+    ["INVTYPE_HEAD"] = true,
+    ["INVTYPE_NECK"] = true,
+    ["INVTYPE_SHOULDER"] = true,
+    ["INVTYPE_BODY"] = true,
+    ["INVTYPE_CHEST"] = true,
+    ["INVTYPE_ROBE"] = true,
+    ["INVTYPE_WAIST"] = true,
+    ["INVTYPE_LEGS"] = true,
+    ["INVTYPE_FEET"] = true,
+    ["INVTYPE_WRIST"] = true,
+    ["INVTYPE_HANDS"] = true,
+    ["INVTYPE_FINGER"] = true,
+    ["INVTYPE_TRINKET"] = true,
+    ["INVTYPE_WEAPON"] = true,
+    ["INVTYPE_2HWEAPON"] = true,
+    ["INVTYPE_WEAPONMAINHAND"] = true,
+    ["INVTYPE_WEAPONOFFHAND"] = true,
+    ["INVTYPE_HOLDABLE"] = true,
+    ["INVTYPE_SHIELD"] = true,
+    ["INVTYPE_RANGED"] = true,
+    ["INVTYPE_RANGEDONLY"] = true,
+    ["INVTYPE_THROWN"] = true,
+    ["INVTYPE_RELIC"] = true,
+    ["INVTYPE_TABARD"] = true,
 }
 
 -- Numeric item class/subclass values as returned by C_Item.GetItemInfo
@@ -134,6 +157,30 @@ local function GetPlayerClassToken()
         playerClassToken = select(2, UnitClass("player"))
     end
     return playerClassToken
+end
+
+-- The slot/level/class rules for the gear list, as a pure test of the
+-- C_Item.GetItemInfo fields. Shared by recording and by the prune pass, so
+-- the whole recorded list always satisfies the same rules.
+local function IsUsableEquippableData(equipSlot, requiredLevel, classID, subclassID)
+    if equipSlot == nil or equipSlot == "" or not equipSlotWhitelist[equipSlot] then
+        return false
+    end
+    if requiredLevel ~= nil and requiredLevel > (UnitLevel("player") or 0) then
+        return false
+    end
+    if classID == ITEM_CLASS_ARMOR and subclassID ~= nil then
+        if subclassID == ARMOR_SUBCLASS_SHIELD then
+            return shieldClasses[GetPlayerClassToken()] == true
+        elseif subclassID >= ARMOR_SUBCLASS_CLOTH
+            and subclassID <= ARMOR_SUBCLASS_PLATE
+            and armorCapByClass[GetPlayerClassToken()] ~= nil then
+            return subclassID <= armorCapByClass[GetPlayerClassToken()]
+        end
+        -- Cosmetic/generic armour (cloaks, shirts, tabards, off-frames) has
+        -- no class rule and stays usable.
+    end
+    return true
 end
 
 -- Bag indexes, built once. Every container that could hold gear (backpack,
@@ -199,23 +246,7 @@ local function RecordGearItem(itemID)
     end
     pendingItemData[itemID] = nil
 
-    local isUsable = true
-    if equipSlot == nil or equipSlot == "" or nonGearInventoryTypes[equipSlot] then
-        isUsable = false
-    elseif requiredLevel ~= nil and requiredLevel > (UnitLevel("player") or 0) then
-        isUsable = false
-    elseif classID == ITEM_CLASS_ARMOR and subclassID ~= nil then
-        if subclassID == ARMOR_SUBCLASS_SHIELD then
-            isUsable = shieldClasses[GetPlayerClassToken()] == true
-        elseif subclassID >= ARMOR_SUBCLASS_CLOTH
-            and subclassID <= ARMOR_SUBCLASS_PLATE
-            and armorCapByClass[GetPlayerClassToken()] ~= nil then
-            isUsable = subclassID <= armorCapByClass[GetPlayerClassToken()]
-        end
-        -- Cosmetic/generic armour (cloaks, shirts, tabards, off-frames) has
-        -- no class rule and stays usable.
-    end
-    if not isUsable then
+    if not IsUsableEquippableData(equipSlot, requiredLevel, classID, subclassID) then
         return
     end
 
@@ -248,8 +279,32 @@ local function RefreshEquippedSet()
     end
 end
 
+-- Recorded entries persist across sessions and across rule changes, so the
+-- list can hold items the current rules would never admit -- everything
+-- recorded while the slot blacklist was silently inert, for a start. Every
+-- scan re-validates the whole recorded list with the same rules and drops
+-- failures together with their zone assignments. Entries whose data is not
+-- cached stay: pruning on unknown data could delete real gear parked in
+-- the bank.
+local function PruneUnusableGear()
+    if configDB == nil or configDB.items == nil then
+        return
+    end
+    for itemID in pairs(configDB.items) do
+        local name, _, _, _, requiredLevel, _, _, _, equipSlot, _, _,
+            classID, subclassID = C_Item.GetItemInfo(itemID)
+        if name ~= nil then
+            if not IsUsableEquippableData(equipSlot, requiredLevel, classID,
+                subclassID) then
+                configDB.items[itemID] = nil
+            end
+        end
+    end
+end
+
 -- One full sweep: every worn equipment slot (always gear) and every bag
--- slot. Scans stay silent; they only maintain the configuration's item list.
+-- slot, then a prune of recorded entries the current rules no longer admit.
+-- Scans stay silent; they only maintain the configuration's item list.
 local function ScanGear()
     if configDB == nil then
         return
@@ -269,6 +324,7 @@ local function ScanGear()
             end
         end
     end
+    PruneUnusableGear()
     RefreshEquippedSet()
 end
 

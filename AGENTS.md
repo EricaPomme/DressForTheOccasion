@@ -36,6 +36,12 @@ living inside the Forever client's `Interface/AddOns/` path.
 - Legacy bare globals are gone: use `C_Item.GetItemInfo`, `C_Container.*`,
   `C_Timer.*`, `C_Map.*`. Never call bare `GetItemInfo` /
   `GetContainerItemInfo`.
+- The `INVTYPE_*` globals are localized display strings ("Bag", "Trinket"),
+  not the tokens `GetItemInfo` returns ("INVTYPE_BAG", "INVTYPE_TRINKET").
+  The original gear filter keyed its slot blacklist with the globals, no
+  lookup ever hit, and every item with a non-empty equipLoc entered the
+  list -- tools, quest items and bags included (found 2026-12-20). Compare
+  equipLoc values against literal tokens, never against the globals.
 - Midnight's addon restrictions (secret values, no `COMBAT_LOG_EVENT`
   registration) are active but do not touch bag/item/map data.
 - Addon chat sends (`SendChatMessage`, SAY/YELL/EMOTE included) are blocked
@@ -104,15 +110,19 @@ living inside the Forever client's `Interface/AddOns/` path.
   (loot), and `PLAYER_LEVEL_UP` (new gear passes the required-level gate),
   plus a `PLAYER_EQUIPMENT_CHANGED` refresh of the equipped set. It walks
   every bag (backpack, equipped bags, reagent bag, keyring where present)
-  and the 19 worn equipment slots. "Usable equippable" means: non-empty
-  inventory type except bags/quivers/non-equip, `requiredLevel` at or below
-  the player's level, and -- for armour -- a subclass at or below the
-  class's cap (vanilla one-way rule) with shields only for warrior/paladin/
-  shaman. Weapon and jewellery class restrictions are not exposed by
-  `GetItemInfo`, so those are accepted broadly; a rare false positive in the
-  list is preferable to a missed reminder. Items whose client data is not
-  cached yet are parked in `pendingItemData` and re-checked on
-  `ITEM_DATA_LOAD_RESULT` or the next scan.
+  and the 19 worn equipment slots. "Usable equippable" means: equipLoc on
+  the `equipSlotWhitelist` of true gear slots (literal `INVTYPE_*` tokens;
+  bags, quivers, ammo and non-equip are out -- see the client fact above),
+  `requiredLevel` at or below the player's level, and -- for armour -- a
+  subclass at or below the class's cap (vanilla one-way rule) with shields
+  only for warrior/paladin/shaman. Weapon and jewellery class restrictions
+  are not exposed by `GetItemInfo`, so those are accepted broadly; a rare
+  false positive in the list is preferable to a missed reminder. Every scan
+  re-validates the whole recorded list with the same rules and prunes
+  failures together with their zone assignments (entries recorded under
+  older rules self-clean; items with uncached data stay). Items whose
+  client data is not cached yet are parked in `pendingItemData` and
+  re-checked on `ITEM_DATA_LOAD_RESULT` or the next scan.
 - **Zone detection** resolves `C_Map.GetBestMapForUnit("player")` on
   `ZONE_CHANGED`, `ZONE_CHANGED_INDOORS`, `ZONE_CHANGED_NEW_AREA`, and
   `PLAYER_ENTERING_WORLD`, with 0.5 s, 1.5 s, and 4 s re-checks
