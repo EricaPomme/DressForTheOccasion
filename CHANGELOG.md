@@ -1,0 +1,32 @@
+# CHANGELOG
+
+## Table of Contents
+
+- [Version 1.0.0](#version-100---2026-12-20)
+
+## Version 1.0.0 - 2026-12-20
+
+### Initial Release - 1.0.0
+
+Initial release of DressForTheOccasion, a WoW: Forever addon that reminds
+you to equip location-specific gear when you enter a zone that wants it.
+
+- Gear scan: walks every bag and the worn equipment slots on sign-in, loot
+  and level-up, admitting only usable, equippable gear; items stay listed
+  once seen, so gear parked in the bank remains configurable.
+- Zone assignments: attach any zone or dungeon in the game to an item from
+  the `/dfto` panel through an alphabetical, filterable zone picker, with
+  already-assigned zones dimmed and a remove button on each assignment.
+- Reminder banner: entering or spawning into a configured zone without the
+  item equipped shows a top-of-screen banner, one line per missing item,
+  auto-hiding after 15 seconds, dismissable with its X button, and it
+  clears the moment the item is equipped. The addon never equips anything
+  itself.
+- Import / export: back up, share and restore configurations as a single
+  copyable string -- merge on top of the current setup or replace it
+  exactly, with another class's unusable items skipped and counted.
+- Slash commands: `/dfto` toggles the configuration panel, with `help`,
+  `debug` and `test` subcommands.
+- Distribution: `install.ps1` clean-installs into the Forever client,
+  `pack.ps1` builds the release zip, and `cleanup.ps1` removes build
+  artifacts.
