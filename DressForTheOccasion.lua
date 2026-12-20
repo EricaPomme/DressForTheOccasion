@@ -342,6 +342,14 @@ local currentZoneMapID = nil
 local currentZoneName = nil
 local rawZoneName = nil
 
+-- Synthetic cache ids live far above any real uiMapID: the seed list below
+-- (SEED_ZONE_NAMES) owns the range from SYNTHETIC_ZONE_ID_BASE + 1, and
+-- runtime-learned names are recorded above the seeded range. Exposed so the
+-- options UI can tell seeded synthetic ids from real ones (it hides the
+-- meaningless synthetic id from zone tooltips).
+local SYNTHETIC_ZONE_ID_BASE = 100000
+DressForTheOccasion.SYNTHETIC_ZONE_ID_BASE = SYNTHETIC_ZONE_ID_BASE
+
 -- Instance names the seed list lacks or got wrong are learned from the
 -- client itself. Inside an instance GetBestMapForUnit resolves to nothing
 -- and GetRealZoneText is the only name available, and this client's names
@@ -424,6 +432,16 @@ end
 -- Matches by resolved map ID first, then by zone name against the cached
 -- zone list, so a configured zone still matches while the client has no best
 -- map for the player or reports a phased variant with a different map ID.
+--
+-- Outside an instance the name fallback only reaches real uiMap entries.
+-- GetRealZoneText follows the current subzone, and the outdoor territory
+-- around an instance entrance carries the instance's own name: standing in
+-- Western Plaguelands at Scholomance reports "Scholomance" while the best
+-- map is already Western Plaguelands, and letting that name reach the
+-- seeded instance entries fired the dungeon's reminder outdoors. Inside an
+-- instance GetRealZoneText is the instance's own name and the best map is
+-- missing or too coarse, so it is the only usable name and every cache
+-- entry is allowed to match.
 local function GetMissingReminderItems()
     local missing = {}
     if configDB == nil then
@@ -434,6 +452,7 @@ local function GetMissingReminderItems()
         and (rawZoneName == nil or rawZoneName == "") then
         return missing
     end
+    local inInstance = IsInInstance() == true
 
     local nameKeys = {}
     for _, zoneName in ipairs({ currentZoneName, rawZoneName }) do
@@ -450,8 +469,10 @@ local function GetMissingReminderItems()
             for mapID in pairs(entry.zones) do
                 local cachedName = configDB.zoneCache[mapID]
                 if cachedName ~= nil and nameKeys[string.lower(cachedName)] then
-                    assigned = true
-                    break
+                    if inInstance or mapID < SYNTHETIC_ZONE_ID_BASE then
+                        assigned = true
+                        break
+                    end
                 end
             end
         end
@@ -1001,10 +1022,6 @@ local SEED_ZONE_NAMES = {
     "Temple of Ahn'Qiraj",
     "Naxxramas",
 }
-local SYNTHETIC_ZONE_ID_BASE = 100000
--- Exposed so the options UI can tell seeded synthetic ids from real ones
--- (it hides the meaningless synthetic id from zone tooltips).
-DressForTheOccasion.SYNTHETIC_ZONE_ID_BASE = SYNTHETIC_ZONE_ID_BASE
 local function EnumerateZonesIntoCache()
     if configDB == nil or C_Map == nil or C_Map.GetMapChildrenInfo == nil then
         return
@@ -1487,6 +1504,10 @@ slashCmdList.DRESSFORTHEOCCASION = function(msg)
             .. (rawZoneName ~= "" and rawZoneName or "<empty>"))
         print("  GetBestMapForUnit: "
             .. (bestMapID ~= nil and tostring(bestMapID) or "<none>"))
+        -- The reminder matching reads this too: outside an instance the
+        -- name fallback skips seeded/learned instance entries.
+        print("  in instance: "
+            .. (IsInInstance() == true and "yes" or "no"))
         print("  evaluating as: " .. (currentZoneName or "<none>")
             .. " (map "
             .. (currentZoneMapID ~= nil and tostring(currentZoneMapID)
