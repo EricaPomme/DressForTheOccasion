@@ -64,6 +64,12 @@ local zoneRows = {}
 -- One "Add zone..." row per item.
 local addZoneRows = {}
 
+-- Which item rows are currently expanded: [itemID] = true. Deliberately
+-- session-local rather than a SavedVariables field: the panel always opens
+-- fully collapsed and a replace import collapses everything, so there is no
+-- expand state worth carrying across sessions.
+local expandedItems = {}
+
 -- The zone picker frame and its state, assigned by BuildZonePicker.
 local pickerFrame = nil
 local pickerTitle = nil
@@ -237,29 +243,23 @@ local function MatchesFilter(itemID, filter)
         or string.find(idText, filter, 1, true) ~= nil
 end
 
--- Expanded is the default for fresh rows; expand choices persist in the
--- config's ui table.
+-- Expansion is transient panel state, backed by the session-local
+-- expandedItems table: it is never written to the config.
 local function IsItemExpanded(itemID)
-    local config = DressForTheOccasionDB
-    if config ~= nil and config.ui ~= nil and config.ui.expanded ~= nil then
-        return config.ui.expanded[itemID] == true
-    end
-    return false
+    return expandedItems[itemID] == true
 end
 
 local function SetItemExpanded(itemID, expanded)
-    local config = DressForTheOccasionDB
-    if config == nil then
-        return
+    -- nil (absent key) means collapsed.
+    expandedItems[itemID] = expanded == true and true or nil
+end
+
+-- Collapse every row: runs when the panel opens and after a replace import,
+-- so the list always starts from a clean slate.
+local function CollapseAllItems()
+    for itemID in pairs(expandedItems) do
+        expandedItems[itemID] = nil
     end
-    if config.ui == nil then
-        config.ui = {}
-    end
-    if config.ui.expanded == nil then
-        config.ui.expanded = {}
-    end
-    -- nil (absent key) means collapsed, so the saved file stays sparse.
-    config.ui.expanded[itemID] = expanded == true and true or nil
 end
 
 -- Ask the client for an unseen item's data (icon); the row shows the icon on
@@ -1069,6 +1069,11 @@ local function BuildImportExportWindow()
             if DressForTheOccasion.ScanGear ~= nil then
                 DressForTheOccasion.ScanGear()
             end
+            -- A restore starts from a clean slate: collapse every row so
+            -- the rebuilt list reads as fresh.
+            if mode == "replace" then
+                CollapseAllItems()
+            end
             EnsureRowsForCurrentState()
             RelayoutList()
         end
@@ -1207,7 +1212,13 @@ local function TogglePanel()
     if panelFrame:IsShown() then
         panelFrame:Hide()
     else
+        -- A fresh open always starts fully collapsed: expansion is
+        -- transient browsing state, never carried between opens. The
+        -- relayout applies it, since the row frames kept their previous
+        -- open layout while the panel was hidden.
+        CollapseAllItems()
         panelFrame:Show()
+        RelayoutList()
     end
 end
 

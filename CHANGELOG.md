@@ -16,6 +16,14 @@
   titles itself with the subzone while you stand in it, and `/dfto debug`
   reports the subzone text and its cache state.
 
+### Changed - unreleased
+
+- The configuration panel always opens with every item row collapsed;
+  row expansion is no longer remembered between sessions or across a
+  Replace import (a Merge import leaves the current expansion alone),
+  and the retired `ui.expanded` key is cleaned out of saved files on
+  init.
+
 ## Version 1.0.0 - 2026-12-20
 
 ### Initial Release - 1.0.0

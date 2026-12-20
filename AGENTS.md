@@ -117,11 +117,14 @@ living inside the Forever client's `Interface/AddOns/` path.
 
 - **Data model** (`DressForTheOccasionDB`, per character):
   `configVersion`, `items = { [itemID] = { name, link, icon, zones =
-  { [mapID] = true }, lastSeen } }`, `zoneCache = { [mapID] = name }`,
-  `ui.expanded = { [itemID] = true }`. Items persist once seen, so gear
+  { [mapID] = true }, lastSeen } }`, `zoneCache = { [mapID] = name }`.
+  Items persist once seen, so gear
   parked in the bank stays configurable; scans refresh `lastSeen` and fill
   missing display data. `configVersion` exists for future migrations; there
-  is no seed data in this addon.
+  is no seed data in this addon. Panel row expansion is deliberately not
+  saved: it is session-local state, every open of the panel starts fully
+  collapsed, and old `ui.expanded` keys are retired from saved files on
+  init.
 - **Gear scan** runs on `PLAYER_ENTERING_WORLD`, `BAG_UPDATE_DELAYED`
   (loot), and `PLAYER_LEVEL_UP` (new gear passes the required-level gate),
   plus a `PLAYER_EQUIPMENT_CHANGED` refresh of the equipped set. It walks
@@ -208,7 +211,8 @@ living inside the Forever client's `Interface/AddOns/` path.
   taint the combat sequence; the addon only reminds.
 - **Panel**: item filter box (name or ID), manual Rescan button, and a
   scroll list of items sorted alphabetically.
-  Each item row expands (chevron, persisted in `ui.expanded`) to its
+  Each item row expands (chevron; session-local state -- every open of
+  the panel starts with all rows collapsed) to its
   assigned zones alphabetically with an X remove button each, plus an
   "Add zone..." button that opens the zone picker: a separate frame with a
   filter box and the full alphabetical zone list, select a row then press
@@ -237,7 +241,8 @@ living inside the Forever client's `Interface/AddOns/` path.
   with no resolvable zones are skipped and counted, never seeded into the
   list. Merge
   unions onto the current config; replace wipes the item list first (the
-  backup-restore path), and either way a successful import is followed by
+  backup-restore path) and collapses every panel row, and either way a
+  successful import is followed by
   a gear scan -- the Rescan path -- so the list shows the restored
   assignments among the character's own gear. Results report on the
   window's status line; chat
@@ -312,6 +317,10 @@ living inside the Forever client's `Interface/AddOns/` path.
   everything equipped. Assignments and the zone cache survive
   `/reload`; deleting
   `WTF\Account\<account>\SavedVariables\DressForTheOccasion.lua` reseeds.
+  Expansion is transient: expand an item, close and reopen the panel (or
+  `/reload`) -- every open starts with all rows collapsed; a Replace
+  import also collapses everything, while a Merge import leaves the
+  current expansion alone.
   Secret say: temporarily set
   `FORGOTTEN_OUTFIT_SAY_CHANCE` to `1.0`, `/reload`, enter a configured
   zone unequipped, enter combat -- the say fires once; leave and re-enter

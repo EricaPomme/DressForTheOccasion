@@ -41,9 +41,6 @@ DressForTheOccasion = DressForTheOccasion or {}
 --           },
 --       },
 --       zoneCache = { [mapID] = "Zone Name" }, -- picker list + name fallback
---       ui = {
---           expanded = {},     -- [itemID] = true: panel row left expanded
---       },
 --   }
 local configDB = nil
 
@@ -66,12 +63,11 @@ local function InitializeConfig()
     if config.zoneCache == nil then
         config.zoneCache = {}
     end
-    if config.ui == nil then
-        config.ui = {}
-    end
-    if config.ui.expanded == nil then
-        config.ui.expanded = {}
-    end
+    -- Panel expansion state used to live here as config.ui.expanded; it is
+    -- session-local now (the panel opens collapsed), so retire the whole
+    -- dead ui table like the switches above instead of leaving it in the
+    -- saved file.
+    config.ui = nil
     configDB = config
 end
 
