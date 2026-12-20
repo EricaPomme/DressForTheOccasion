@@ -221,7 +221,13 @@ living inside the Forever client's `Interface/AddOns/` path.
   frame would fight over the mouse wheel. Both windows take their opacity
   from `CONFIG_UI_ALPHA` and their opaque interior shade from
   `CONFIG_UI_BACKDROP_COLOR` at the top of `DressForTheOccasion_Options.lua`
-  (1 is fully opaque).
+  (1 is fully opaque). Every text field in the config UI (the two filter
+  boxes and the two import/export areas) draws a gold focus ring
+  (`CONFIG_UI_FOCUS_RING_COLOR`, same place) while it holds input focus --
+  the engine caret hides while text is selected and is easy to miss in the
+  dark fields -- and clicking anywhere in a recessed multi-line field
+  focuses its box, not just the edit box inside it, which is shorter than
+  the field while its text is short.
 - **Import and export**: an Import / Export button beside Rescan opens a
   third window (same construction as the others) with the export string
   focused and pre-selected -- Ctrl+C copies it, since addons cannot write
@@ -331,8 +337,10 @@ living inside the Forever client's `Interface/AddOns/` path.
   that used to send). No errors, and no
   `ADDON_ACTION_FORBIDDEN` blaming the addon (in particular while clicking
   action bars in combat). Import/export: the Import / Export button opens
-  the window with the export string focused and pre-selected -- Ctrl+C
-  copies it; pasting the same string back and pressing Merge import
+  the window with the export string focused and pre-selected and its field
+  ringed gold -- Ctrl+C copies it; clicking the import field (anywhere in
+  its recessed area) moves the ring there, and pasting the same string
+  back and pressing Merge import
   reports every item as imported without changing anything (union of
   identical zones). Full restore: delete
   `WTF\Account\<account>\SavedVariables\DressForTheOccasion.lua`,

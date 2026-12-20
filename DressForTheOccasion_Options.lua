@@ -40,6 +40,12 @@ local CONFIG_UI_ALPHA = 1.0
 -- differently depending on the scene; a solid fill renders identically
 -- everywhere. The DialogBox border art stays.
 local CONFIG_UI_BACKDROP_COLOR = { 0.10, 0.11, 0.14 }
+-- CONFIG_UI_FOCUS_RING_COLOR: the outline drawn around the text field that
+-- currently has input focus (both filter boxes and both import/export text
+-- areas), RGB, 0 to 1. The engine caret is a thin blink that hides entirely
+-- while text is selected, so the ring is the always-visible "typing goes
+-- here" marker.
+local CONFIG_UI_FOCUS_RING_COLOR = { 1, 0.82, 0.25 }
 -- ============================================================================
 
 -- Panel state, assigned by BuildPanel on ADDON_LOADED.
@@ -117,6 +123,43 @@ local function AddTooltipHandler(frame, linesFn, titleFn)
     end)
     frame:SetScript("OnLeave", function()
         GameTooltip:Hide()
+    end)
+end
+
+-- A focus ring for a text field: a thin bright outline drawn over the
+-- field's frame (the edit box itself, or the scroll frame carrying a
+-- multi-line box) while the box holds input focus. The engine caret hides
+-- while text is selected and is easy to miss in the dark recessed fields,
+-- so the ring is the visible "typing goes here" marker. onFocusGained
+-- (optional) runs after the ring shows, for boxes with extra focus
+-- behaviour such as the export box's select-all.
+local function AddFocusRing(box, host, onFocusGained)
+    -- Backdrops only exist on frames carrying the BackdropTemplate mixin on
+    -- this client family; a plain frame has no SetBackdrop to call. No
+    -- bgFile: the ring is an edge-only backdrop, a hollow outline.
+    local ring = CreateFrame("Frame", nil, host, "BackdropTemplate")
+    ring:SetAllPoints(host)
+    -- Above the field's own content (scroll child, scrollbar, text); a 1-2px
+    -- line only overlays the outer edge of the border art either way.
+    ring:SetFrameLevel(host:GetFrameLevel() + 10)
+    ring:SetBackdrop({
+        edgeFile = "Interface\\Buttons\\WHITE8X8",
+        edgeSize = 2,
+        insets = { left = 0, right = 0, top = 0, bottom = 0 },
+    })
+    ring:SetBackdropBorderColor(unpack(CONFIG_UI_FOCUS_RING_COLOR))
+    -- The ring overlays the input field: it must never eat clicks meant for
+    -- the box (frames receive no mouse by default; keep it that way).
+    ring:EnableMouse(false)
+    ring:Hide()
+    box:SetScript("OnEditFocusGained", function(self)
+        ring:Show()
+        if onFocusGained ~= nil then
+            onFocusGained(self)
+        end
+    end)
+    box:SetScript("OnEditFocusLost", function()
+        ring:Hide()
     end)
 end
 
@@ -578,6 +621,7 @@ local function BuildHeaderControls(frame)
     filterBox:SetScript("OnEscapePressed", function(self)
         self:ClearFocus()
     end)
+    AddFocusRing(filterBox, filterBox)
 
     local rescanButton = CreateFrame("Button", nil, frame,
         "UIPanelButtonTemplate")
@@ -814,6 +858,7 @@ local function BuildZonePicker()
     pickerFilterBox:SetScript("OnEscapePressed", function(self)
         self:ClearFocus()
     end)
+    AddFocusRing(pickerFilterBox, pickerFilterBox)
 
     local scroll = CreateFrame("ScrollFrame", nil, frame,
         "UIPanelScrollFrameTemplate")
@@ -931,8 +976,8 @@ end
 -- One recessed multi-line text area: a scroll frame carrying the backdrop
 -- (a backdrop on the edit box itself would scroll away with the text) and
 -- a bare edit box inside it. hint shows as ghost text while the box is
--- empty.
-local function MakeMultilineBox(scroll, width, hint)
+-- empty; onFocusGained (optional) runs when the box takes input focus.
+local function MakeMultilineBox(scroll, width, hint, onFocusGained)
     local box = CreateFrame("EditBox", nil, scroll)
     box:SetMultiLine(true)
     -- A bare EditBox has no font object on this client family: typed text
@@ -961,6 +1006,18 @@ local function MakeMultilineBox(scroll, width, hint)
     end)
     box:SetScript("OnEscapePressed", function(self)
         self:ClearFocus()
+    end)
+    -- The focus ring marks which field receives typing (see AddFocusRing).
+    -- Clicking anywhere in the recessed field -- not just the edit box
+    -- itself, which is shorter than the field while its text is short --
+    -- focuses the box. HasFocus-guarded so a click inside an already
+    -- focused box just places the caret instead of re-firing the focus
+    -- gained script (which re-runs the export box's select-all).
+    AddFocusRing(box, scroll, onFocusGained)
+    scroll:SetScript("OnMouseDown", function()
+        if not box:HasFocus() then
+            box:SetFocus()
+        end
     end)
     scroll:SetScrollChild(box)
     return box
@@ -1019,14 +1076,13 @@ local function BuildImportExportWindow()
         insets = { left = 2, right = 2, top = 2, bottom = 2 },
     })
     exportScroll:SetBackdropColor(0, 0, 0, 0.9)
-    exportBox = MakeMultilineBox(exportScroll, 430,
-        "nothing configured yet!")
     -- Selecting the whole string on focus is the copy flow: WoW addons
     -- have no clipboard-write API, so Ctrl+C in a focused edit box is the
     -- copy.
-    exportBox:SetScript("OnEditFocusGained", function(self)
-        self:HighlightText()
-    end)
+    exportBox = MakeMultilineBox(exportScroll, 430,
+        "nothing configured yet!", function(self)
+            self:HighlightText()
+        end)
 
     local importLabel = frame:CreateFontString(nil, "OVERLAY",
         "GameFontNormal")

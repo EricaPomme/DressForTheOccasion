@@ -9,6 +9,11 @@
 
 ### Added - unreleased
 
+- Focus indication for text fields: every text field in the config UI --
+  the panel and picker filter boxes and the import/export areas -- draws
+  a gold outline while it holds input focus, and clicking anywhere in an
+  import/export field, not just on its text area, focuses it.
+
 - Subzone assignments: named subzones such as Booty Bay, which have no map
   of their own on this client, are learned from the minimap subzone text as
   you visit them outdoors. They then appear in the zone picker, a reminder
