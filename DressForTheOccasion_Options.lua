@@ -48,11 +48,12 @@ local listContent = nil
 local filterBox = nil
 local emptyHint = nil
 
--- Forward declarations: row OnClick handlers relayout the list, and the
--- add-zone row opens the picker; both implementations are defined after the
--- row builders.
+-- Forward declarations: row OnClick handlers relayout the list, the
+-- add-zone row opens the picker, and the header's Import / Export button
+-- opens the transfer window; all three implementations come later.
 local RelayoutList
 local OpenZonePicker
+local OpenImportExport
 
 -- One row per item, created on demand and re-bucketed by RelayoutList.
 local itemRows = {}
@@ -534,7 +535,7 @@ end
 -- ---------------------------------------------------------------------------
 
 -- The static parts above the list: a filter box and a manual rescan
--- button.
+-- button, plus the import/export opener.
 local function BuildHeaderControls(frame)
     local primer = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     primer:SetPoint("TOPLEFT", frame, "TOPLEFT", 14, -34)
@@ -595,6 +596,21 @@ local function BuildHeaderControls(frame)
             .. " joins the list." }
     end, function()
         return "Rescan"
+    end)
+
+    local importExportButton = CreateFrame("Button", nil, frame,
+        "UIPanelButtonTemplate")
+    importExportButton:SetSize(110, 20)
+    importExportButton:SetText("Import / Export")
+    importExportButton:SetPoint("RIGHT", rescanButton, "LEFT", -8, 0)
+    importExportButton:SetScript("OnClick", function()
+        OpenImportExport()
+    end)
+    AddTooltipHandler(importExportButton, function()
+        return { "Back up this configuration as a shareable string, or"
+            .. " import one: items and their zone assignments." }
+    end, function()
+        return "Import / Export"
     end)
 end
 
@@ -863,6 +879,260 @@ function OpenZonePicker(itemID)
     UpdatePickerAddButton()
     pickerFrame:Show()
     RebuildPickerRows()
+end
+
+-- ---------------------------------------------------------------------------
+-- Import / export window
+-- ---------------------------------------------------------------------------
+
+local importExportFrame = nil
+local exportBox = nil
+local exportScroll = nil
+local importBox = nil
+local importScroll = nil
+local importExportStatus = nil
+
+-- Rendered line pitch for the multi-line boxes' font; the edit boxes grow
+-- with their content so the scroll frames scroll instead of clipping.
+local MULTILINE_LINE_HEIGHT = 16
+
+-- Fallback line count for clients without EditBox:GetNumLines: hard
+-- newlines plus a worst-case wrap estimate at a deliberately low 60
+-- characters per line, so the box errs on the tall side.
+local function CountEditBoxLines(box, text)
+    if box.GetNumLines ~= nil then
+        return box:GetNumLines()
+    end
+    local lines = 1
+    for _ in string.gmatch(text or "", "\n") do
+        lines = lines + 1
+    end
+    for run in string.gmatch(text or "", "[^\n]+") do
+        lines = lines + math.floor(#run / 60)
+    end
+    return lines
+end
+
+local function RefreshMultilineHeight(box, scroll)
+    local lines = CountEditBoxLines(box, box:GetText())
+    box:SetHeight(math.max(lines * MULTILINE_LINE_HEIGHT + 8, 40))
+    scroll:UpdateScrollChildRect()
+end
+
+local function SetImportExportStatus(text, succeeded)
+    importExportStatus:SetText(text)
+    if succeeded then
+        importExportStatus:SetTextColor(0.65, 1, 0.65)
+    else
+        importExportStatus:SetTextColor(1, 0.45, 0.45)
+    end
+end
+
+-- One recessed multi-line text area: a scroll frame carrying the backdrop
+-- (a backdrop on the edit box itself would scroll away with the text) and
+-- a bare edit box inside it. hint shows as ghost text while the box is
+-- empty.
+local function MakeMultilineBox(scroll, width, hint)
+    local box = CreateFrame("EditBox", nil, scroll)
+    box:SetMultiLine(true)
+    -- A bare EditBox has no font object on this client family: typed text
+    -- renders as nothing. GameFontHighlightSmall keeps long strings dense.
+    box:SetFontObject("GameFontHighlightSmall")
+    box:SetAutoFocus(false)
+    -- Insets keep the text off the scroll frame's border art.
+    box:SetTextInsets(8, 8, 6, 6)
+    -- 20px narrower than the scroll frame so text clears the scrollbar
+    -- lane, mirroring the panel's list.
+    box:SetWidth(width)
+    box:SetHeight(40)
+    if hint ~= nil then
+        local hintLabel = box:CreateFontString(nil, "OVERLAY",
+            "GameFontDisable")
+        hintLabel:SetPoint("TOPLEFT", box, "TOPLEFT", 8, -6)
+        hintLabel:SetJustifyH("LEFT")
+        hintLabel:SetText(hint)
+        box.hintLabel = hintLabel
+    end
+    box:SetScript("OnTextChanged", function(self)
+        if self.hintLabel ~= nil then
+            self.hintLabel:SetShown(self:GetText() == "")
+        end
+        RefreshMultilineHeight(self, scroll)
+    end)
+    box:SetScript("OnEscapePressed", function(self)
+        self:ClearFocus()
+    end)
+    scroll:SetScrollChild(box)
+    return box
+end
+
+local function BuildImportExportWindow()
+    -- Backdrops only exist on frames carrying the BackdropTemplate mixin on
+    -- this client family; a plain frame has no SetBackdrop to call.
+    local frame = CreateFrame("Frame", "DressForTheOccasionImportExport",
+        UIParent, "BackdropTemplate")
+    frame:SetSize(500, 426)
+    frame:SetPoint("CENTER")
+    -- Solid opaque interior (see CONFIG_UI_BACKDROP_COLOR), like the panel
+    -- and the picker.
+    frame:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+        edgeSize = 32,
+        insets = { left = 8, right = 8, top = 8, bottom = 8 },
+    })
+    frame:SetBackdropColor(unpack(CONFIG_UI_BACKDROP_COLOR))
+    frame:SetAlpha(CONFIG_UI_ALPHA)
+    -- Above the panel so the window floats over it while open.
+    frame:SetFrameStrata("FULLSCREEN_DIALOG")
+    frame:SetToplevel(true)
+    frame:SetClampedToScreen(true)
+    frame:EnableMouse(true)
+    -- Escape closes the window, like any Blizzard dialog.
+    tinsert(UISpecialFrames, "DressForTheOccasionImportExport")
+
+    local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOP", frame, "TOP", 0, -16)
+    title:SetJustifyH("CENTER")
+    title:SetText("Import / Export")
+
+    local closeButton = CreateFrame("Button", nil, frame,
+        "UIPanelCloseButton")
+    closeButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -6, -6)
+
+    local exportLabel = frame:CreateFontString(nil, "OVERLAY",
+        "GameFontNormal")
+    exportLabel:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -38)
+    exportLabel:SetText("Export:")
+
+    exportScroll = CreateFrame("ScrollFrame", nil, frame,
+        "UIPanelScrollFrameTemplate, BackdropTemplate")
+    exportScroll:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -56)
+    exportScroll:SetPoint("RIGHT", frame, "RIGHT", -34, 0)
+    exportScroll:SetHeight(120)
+    -- The scrollbar draws inside the scroll frame's right edge, so the
+    -- right inset sits past the dialog border art, same as the other lists.
+    exportScroll:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 12,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    exportScroll:SetBackdropColor(0, 0, 0, 0.9)
+    exportBox = MakeMultilineBox(exportScroll, 430,
+        "nothing configured yet!")
+    -- Selecting the whole string on focus is the copy flow: WoW addons
+    -- have no clipboard-write API, so Ctrl+C in a focused edit box is the
+    -- copy.
+    exportBox:SetScript("OnEditFocusGained", function(self)
+        self:HighlightText()
+    end)
+
+    local importLabel = frame:CreateFontString(nil, "OVERLAY",
+        "GameFontNormal")
+    importLabel:SetPoint("TOPLEFT", exportScroll, "BOTTOMLEFT", 0, -12)
+    importLabel:SetText("Import:")
+
+    importScroll = CreateFrame("ScrollFrame", nil, frame,
+        "UIPanelScrollFrameTemplate, BackdropTemplate")
+    importScroll:SetPoint("TOPLEFT", importLabel, "BOTTOMLEFT", 0, -8)
+    importScroll:SetPoint("RIGHT", frame, "RIGHT", -34, 0)
+    importScroll:SetHeight(120)
+    importScroll:SetBackdrop({
+        bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+        tile = true, tileSize = 16, edgeSize = 12,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    importScroll:SetBackdropColor(0, 0, 0, 0.9)
+    importBox = MakeMultilineBox(importScroll, 430,
+        "paste an export string here")
+
+    local function RunImport(mode)
+        local text = importBox:GetText() or ""
+        if string.gsub(text, "%s", "") == "" then
+            SetImportExportStatus("Paste an export string first.", false)
+            return
+        end
+        if DressForTheOccasion.ImportFromString == nil then
+            SetImportExportStatus("Import is not available.", false)
+            return
+        end
+        local ok, message = DressForTheOccasion.ImportFromString(text, mode)
+        SetImportExportStatus(message
+            or (ok and "Imported." or "Import failed."), ok)
+        if ok then
+            -- The export only carries assigned items, so a restore would
+            -- otherwise leave the list without the character's unassigned
+            -- gear until the next scan trigger: rescan right away, exactly
+            -- like the Rescan button does.
+            if DressForTheOccasion.ScanGear ~= nil then
+                DressForTheOccasion.ScanGear()
+            end
+            EnsureRowsForCurrentState()
+            RelayoutList()
+        end
+    end
+
+    local mergeButton = CreateFrame("Button", nil, frame,
+        "UIPanelButtonTemplate")
+    mergeButton:SetSize(110, 22)
+    mergeButton:SetText("Merge import")
+    mergeButton:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 16, 14)
+    mergeButton:SetScript("OnClick", function()
+        RunImport("merge")
+    end)
+    AddTooltipHandler(mergeButton, function()
+        return { "Add the imported items and zones on top of what is"
+            .. " already configured: existing assignments stay." }
+    end, function()
+        return "Merge import"
+    end)
+
+    local replaceButton = CreateFrame("Button", nil, frame,
+        "UIPanelButtonTemplate")
+    replaceButton:SetSize(110, 22)
+    replaceButton:SetText("Replace import")
+    replaceButton:SetPoint("LEFT", mergeButton, "RIGHT", 8, 0)
+    replaceButton:SetScript("OnClick", function()
+        RunImport("replace")
+    end)
+    AddTooltipHandler(replaceButton, function()
+        return { "Wipe the configured item list first, then apply the"
+            .. " import exactly: the backup-restore path." }
+    end, function()
+        return "Replace import"
+    end)
+
+    importExportStatus = frame:CreateFontString(nil, "OVERLAY",
+        "GameFontHighlight")
+    importExportStatus:SetPoint("LEFT", replaceButton, "RIGHT", 12, 0)
+    importExportStatus:SetPoint("RIGHT", frame, "RIGHT", -16, 0)
+    importExportStatus:SetJustifyH("LEFT")
+    importExportStatus:SetJustifyV("MIDDLE")
+    importExportStatus:SetText("")
+
+    importExportFrame = frame
+end
+
+-- Assigned to the forward-declared local (see the top of the file): the
+-- header button's closure captures that local, not this definition site.
+function OpenImportExport()
+    if importExportFrame == nil then
+        BuildImportExportWindow()
+    end
+    local exportText = nil
+    if DressForTheOccasion.BuildExportString ~= nil then
+        exportText = DressForTheOccasion.BuildExportString()
+    end
+    exportBox:SetText(exportText or "")
+    RefreshMultilineHeight(exportBox, exportScroll)
+    importExportFrame:Show()
+    importExportFrame:Raise()
+    -- Focus and pre-select: one Ctrl+C copies the whole string.
+    exportBox:SetFocus()
+    exportBox:HighlightText()
+    SetImportExportStatus("", true)
 end
 
 -- ---------------------------------------------------------------------------
