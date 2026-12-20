@@ -30,7 +30,12 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
 - Lets you attach zones to items in the `/dfto` panel: pick from an
   alphabetical, filterable list of every zone, dungeon and named subzone
   in the game (subzones such as Booty Bay join the list as you visit
-  them).
+  them), with the special cases pinned at the top.
+- Special cases are fallbacks: assign an item to **\<Any Outdoor Area\>**,
+  **\<Any City\>**, **\<In Instance\>**, **\<Swimming\>** or
+  **\<Anywhere\>** and it is suggested in every matching place that no
+  item has a specific zone assignment for -- one configured zone covers
+  that place and silences the fallbacks there until you leave it.
 - When you enter or spawn into a configured zone without the item equipped,
   a large warning banner appears at the top of the screen -- one line per
   missing item, auto-hiding after 15 seconds, dismissable with its X button,
@@ -63,9 +68,11 @@ Open the panel with `/dfto`:
   an **Add zone...** button.
 - **Add zone...** -- opens the zone picker: a filter box and the full
   alphabetical zone list (zones, dungeons and visited subzones,
-  deduplicated). Click a zone to select it, then press **Add zone**. Zones
-  the item already has are dimmed. Escape or the close button dismisses the
-  picker.
+  deduplicated), with the special cases -- **\<Any Outdoor Area\>**,
+  **\<Any City\>**, **\<In Instance\>**, **\<Swimming\>**,
+  **\<Anywhere\>** -- pinned at the top. Click a zone to select it, then
+  press **Add zone**. Zones the item already has are dimmed. Escape or the
+  close button dismisses the picker.
 - **Rescan** -- re-scans bags and worn equipment immediately.
 - **Import / Export** -- opens a window for backing up, sharing, and
   restoring the configuration. The export string (one copyable line)
@@ -145,10 +152,14 @@ The addon can only be tested in the game client:
    without the item equipped -- the banner appears and auto-hides after
    15 seconds; equipping the item dismisses it immediately.
 6. Remove the zone with the X button -- no banner in that zone anymore.
-7. Open **Import / Export** -- the export string is pre-selected; Ctrl+C
+7. Assign **\<Any Outdoor Area\>** to an item (the picker's pinned top
+   row) -- the banner appears in outdoor zones that no item is assigned
+   to, and goes quiet inside a zone another item is assigned to.
+8. Open **Import / Export** -- the export string is pre-selected; Ctrl+C
    copies it. Paste it back and **Merge import** -- every item reports as
    imported and nothing changes. Delete the SavedVariables file, reload,
-   paste and **Replace import** -- the configuration comes back exactly.
+   paste and **Replace import** -- the configuration comes back exactly,
+   special-case assignments included.
 
 ## Files
 

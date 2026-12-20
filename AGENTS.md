@@ -118,6 +118,10 @@ living inside the Forever client's `Interface/AddOns/` path.
 - **Data model** (`DressForTheOccasionDB`, per character):
   `configVersion`, `items = { [itemID] = { name, link, icon, zones =
   { [mapID] = true }, lastSeen } }`, `zoneCache = { [mapID] = name }`.
+  `zones` keys may also be special-case pseudo-ids (90001+, the
+  `SPECIAL_ZONE_CASES` registry exposed on the shared namespace:
+  `<Any Outdoor Area>`, `<Any City>`, `<In Instance>`, `<Swimming>`,
+  `<Anywhere>`) -- conditions rather than places, never cache entries.
   Items persist once seen, so gear
   parked in the bank stays configurable; scans refresh `lastSeen` and fill
   missing display data. `configVersion` exists for future migrations; there
@@ -162,9 +166,23 @@ living inside the Forever client's `Interface/AddOns/` path.
   zone-level name, which keeps an instance-door area from firing the
   instance's reminder outdoors. Inside an instance every cache entry may
   match -- `GetRealZoneText` is the instance's own name there and the best
-  map is missing or too coarse. `/dfto debug` prints the `IsInInstance()`
+  map is missing or too coarse. Special-case assignments are the fallback
+  layer on top: they never match through the paths above and fire only
+  where no item has a specific assignment matching the current location
+  (configuration-based, regardless of equipped state -- one assigned zone
+  covers the place and silences every fallback there; a fallback never
+  covers anything). `<Any Outdoor Area>` is the not-in-instance test
+  (there is no indoor/outdoor API beyond that on this client), `<Any
+  City>` is a case-insensitive zone-text list (Stormwind City, Ironforge,
+  Darnassus, Orgrimmar, Undercity, Thunder Bluff), `<In Instance>` is any
+  instance, `<Swimming>` is `IsSwimming()`, `<Anywhere>` always applies.
+  Swimming changes with no event, so evaluations also run on a 1 s
+  `C_Timer.NewTicker` started on `PLAYER_ENTERING_WORLD`; identical
+  evaluations already return early in the banner signature check.
+  `/dfto debug` prints the `IsInInstance()`
   state the matcher reads, alongside the zone and subzone texts and the
-  subzone's cache state.
+  subzone's cache state, plus the special cases' live state (which
+  fallbacks apply here, or that the zone is covered or none assigned).
 - **Zone enumeration** runs once per session (3 s after the first
   `PLAYER_ENTERING_WORLD`; retried at 15 s if nothing was collected) and
   merges into `zoneCache` from five sources. World zones come from walking
@@ -216,7 +234,9 @@ living inside the Forever client's `Interface/AddOns/` path.
   assigned zones alphabetically with an X remove button each, plus an
   "Add zone..." button that opens the zone picker: a separate frame with a
   filter box and the full alphabetical zone list, select a row then press
-  Add zone. Assigned zones are dimmed and unselectable there. The picker is
+  Add zone. The special-case options pin above the alphabetical list and
+  filter like any row. Assigned zones are dimmed and unselectable there.
+  The picker is
   a separate frame because a scroll frame nested inside the panel's scroll
   frame would fight over the mouse wheel. Both windows take their opacity
   from `CONFIG_UI_ALPHA` and their opaque interior shade from
@@ -271,9 +291,11 @@ living inside the Forever client's `Interface/AddOns/` path.
   making every slash command dispatch tainted and protected ones such as
   `/tm` fail with ADDON_ACTION_FORBIDDEN naming this addon).
 - The only global namespace is `DressForTheOccasion` (shared event
-  registration, `TogglePanel`, `ScanGear`, `EvaluateReminders`, and the
+  registration, `TogglePanel`, `ScanGear`, `EvaluateReminders`, the
   `SYNTHETIC_ZONE_ID_BASE` constant the options UI uses to spot seeded
-  ids); the only SavedVariables table is `DressForTheOccasionDB`.
+  ids, and the `SPECIAL_ZONE_ID_BASE` / `SPECIAL_ZONE_CASES` registry the
+  picker and display names share); the only SavedVariables table is
+  `DressForTheOccasionDB`.
 - Never assign a Blizzard global variable or table, only its fields.
 - A bare `CreateFrame("EditBox")` (no template) has no font on this client
   family: typed text renders as nothing. Call
@@ -309,6 +331,20 @@ living inside the Forever client's `Interface/AddOns/` path.
   banner fires; ride out into the containing zone -- it clears. Regression:
   standing outdoors at the Scholomance entrance must not fire a Scholomance
   reminder even if the subzone text there echoes the instance's name.
+- Special-case check: assign `<Any Outdoor Area>` to an item through the
+  picker's pinned top row. In an outdoor zone with no assignment from any
+  item the banner fires; enter a zone another item is assigned to -- it
+  goes quiet there and returns in the next uncovered zone
+  (`/dfto debug` shows `suppressed - a specific assignment covers this
+  zone` in the covered one). Inside an instance it never fires, and
+  `<In Instance>` is its mirror. `<Any City>` needs a visit to each
+  capital (`/dfto debug` shows whether the city list matched; correct
+  `CITY_ZONE_NAMES` if a client spelling differs). `<Swimming>` toggles
+  within about a second of entering or leaving water (the evaluation
+  ticker; `C_Timer.NewTicker` must exist). Export, delete the
+  SavedVariables file, reload, replace import -- the special assignments
+  come back; importing on a client whose registry lacks a special name
+  must not create a learned cache entry for it.
 - Test checklist: `/dfto` opens the panel (also toggles it closed);
   `/dfto help` prints the command list; `/dfto debug` dumps the live zone and
   evaluation state;

@@ -363,6 +363,157 @@ DressForTheOccasion.SYNTHETIC_ZONE_ID_BASE = SYNTHETIC_ZONE_ID_BASE
 -- subzone entry or the reverse.
 local LEARNED_ZONE_ID_BASE = 110000
 
+-- ---------------------------------------------------------------------------
+-- Special-case pseudo-zones
+-- ---------------------------------------------------------------------------
+
+-- Special cases are fallback assignments that match by condition rather
+-- than by place: <Any Outdoor Area> means "remind me everywhere outdoors
+-- that has nothing else configured". They live in an item's zones table
+-- like any zone, under ids in a reserved range between the real uiMapIDs
+-- and the seeded synthetic range, so they can never collide with either.
+--
+-- The rule that makes them fallbacks: a special fires only where the
+-- current location has no specific assignment from ANY item --
+-- configuration-based, regardless of equipped state -- so one configured
+-- zone covers the location ("wear the trinket in Elwynn" silences the
+-- any-outdoor reminder there until you leave). A special never provides
+-- coverage itself: specials are fallbacks by nature. Within that gate
+-- each entry's applies() decides whether its condition holds right now.
+local SPECIAL_ZONE_ID_BASE = 90000
+
+local SPECIAL_ZONE_ANY_OUTDOOR = SPECIAL_ZONE_ID_BASE + 1
+local SPECIAL_ZONE_ANY_CITY = SPECIAL_ZONE_ID_BASE + 2
+local SPECIAL_ZONE_IN_INSTANCE = SPECIAL_ZONE_ID_BASE + 3
+local SPECIAL_ZONE_SWIMMING = SPECIAL_ZONE_ID_BASE + 4
+local SPECIAL_ZONE_ANYWHERE = SPECIAL_ZONE_ID_BASE + 5
+
+-- Major cities, matched case-insensitively against the zone-level name
+-- keys. The client's exact zone text matters: verify with /dfto debug
+-- inside each capital and correct the list if a name differs.
+local CITY_ZONE_NAMES = {
+    "stormwind city",
+    "ironforge",
+    "darnassus",
+    "orgrimmar",
+    "undercity",
+    "thunder bluff",
+}
+
+-- applies(ctx) tests the special's condition; ctx carries the instance
+-- state and the lowered zone-level name keys the matcher already built.
+-- Descriptions feed the zone picker's tooltips.
+local SPECIAL_ZONE_CASES = {
+    [SPECIAL_ZONE_ANY_OUTDOOR] = {
+        name = "<Any Outdoor Area>",
+        description = "Fires outdoors (anywhere you can ride) when the"
+            .. " current zone has no specific assignment.",
+        applies = function(ctx)
+            return not ctx.inInstance
+        end,
+    },
+    [SPECIAL_ZONE_ANY_CITY] = {
+        name = "<Any City>",
+        description = "Fires in the major cities when they have no specific"
+            .. " assignment.",
+        applies = function(ctx)
+            if ctx.nameKeys == nil then
+                return false
+            end
+            for _, cityName in ipairs(CITY_ZONE_NAMES) do
+                if ctx.nameKeys[cityName] then
+                    return true
+                end
+            end
+            return false
+        end,
+    },
+    [SPECIAL_ZONE_IN_INSTANCE] = {
+        name = "<In Instance>",
+        description = "Fires inside dungeons, raids and battlegrounds when"
+            .. " they have no specific assignment.",
+        applies = function(ctx)
+            return ctx.inInstance
+        end,
+    },
+    [SPECIAL_ZONE_SWIMMING] = {
+        name = "<Swimming>",
+        description = "Fires while swimming, in or out of instances, when"
+            .. " the current zone has no specific assignment.",
+        applies = function(_ctx)
+            -- Feature-detected: a state query this basic should exist on
+            -- any Mainline-family client, but a missing global must mean
+            -- "never fires", not a Lua error.
+            if IsSwimming == nil then
+                return false
+            end
+            return IsSwimming() == true
+        end,
+    },
+    [SPECIAL_ZONE_ANYWHERE] = {
+        name = "<Anywhere>",
+        description = "Fires everywhere that has no specific assignment,"
+            .. " indoors and out.",
+        applies = function(_ctx)
+            return true
+        end,
+    },
+}
+
+-- Shared with the options file: the zone picker pins the special cases
+-- above the alphabetical list and resolves their display names and
+-- tooltip descriptions.
+DressForTheOccasion.SPECIAL_ZONE_ID_BASE = SPECIAL_ZONE_ID_BASE
+DressForTheOccasion.SPECIAL_ZONE_CASES = SPECIAL_ZONE_CASES
+
+-- Case-insensitive special-case lookup by name, the same rule the cache
+-- lookup uses. Import resolves special names before the cache so a
+-- special can never become a learned cache entry.
+local function FindSpecialCaseByName(name)
+    if name == nil then
+        return nil
+    end
+    local lowerName = string.lower(name)
+    for zoneID, specialCase in pairs(SPECIAL_ZONE_CASES) do
+        if string.lower(specialCase.name) == lowerName then
+            return zoneID
+        end
+    end
+    return nil
+end
+
+-- Which special cases' conditions hold right now, sorted by id. The
+-- reminder fallback gates this behind the coverage check; /dfto debug
+-- reports it directly. Both callers pass the instance state and the
+-- lowered zone-name keys they already computed.
+local function GetApplyingSpecialCases(inInstance, nameKeys)
+    local applying = {}
+    local context = { inInstance = inInstance, nameKeys = nameKeys }
+    for zoneID, specialCase in pairs(SPECIAL_ZONE_CASES) do
+        if specialCase.applies(context) then
+            table.insert(applying, zoneID)
+        end
+    end
+    table.sort(applying)
+    return applying
+end
+
+-- Whether any item holds any special-case assignment at all: the first
+-- thing /dfto debug reports about the fallback layer.
+local function HasAnySpecialAssignment()
+    if configDB == nil or configDB.items == nil then
+        return false
+    end
+    for _, entry in pairs(configDB.items) do
+        for zoneID in pairs(entry.zones or {}) do
+            if SPECIAL_ZONE_CASES[zoneID] ~= nil then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 -- Record a zone name the cache has never seen under a fresh learned-range
 -- id. Callers dedupe first (case-insensitive, like the reminder matching).
 local function CacheNewZoneName(name)
@@ -521,6 +672,15 @@ end
 -- current zone-level name: the Scholomance entrance area carries the
 -- instance's name at zone level, and if its subzone text ever echoed it,
 -- this gate keeps the dungeon's reminder from firing outdoors.
+--
+-- Special-case assignments (the pseudo-zones in SPECIAL_ZONE_CASES) are
+-- the fallback layer on top of all this. They never match through the
+-- paths above, and they fire only where no item has a specific assignment
+-- matching the current location -- configuration-based, regardless of
+-- equipped state. Inside an instance GetRealZoneText names the instance,
+-- so specific instance assignments cover it; outdoors the same paths as
+-- always decide coverage. Returns the missing entries and whether the
+-- location is covered (the second value is what /dfto debug reports).
 local function GetMissingReminderItems()
     local missing = {}
     if configDB == nil then
@@ -544,6 +704,12 @@ local function GetMissingReminderItems()
     -- already the current zone-level name (see the block comment above).
     local subZoneKey = GetLiveSubZoneKey()
 
+    -- Whether ANY item has a specific assignment matching the current
+    -- location through the paths above -- configuration-based, regardless
+    -- of equipped state. This is the special cases' gate: one configured
+    -- zone covers the location for every fallback (see the registry).
+    local zoneCovered = false
+
     for itemID, entry in pairs(configDB.items) do
         local assigned = false
         if currentZoneMapID ~= nil and entry.zones[currentZoneMapID] then
@@ -565,8 +731,34 @@ local function GetMissingReminderItems()
                 end
             end
         end
-        if assigned and not equippedItemIDs[itemID] then
-            table.insert(missing, entry)
+        if assigned then
+            zoneCovered = true
+            if not equippedItemIDs[itemID] then
+                table.insert(missing, entry)
+            end
+        end
+    end
+
+    -- Special cases, only where nothing is specifically assigned. Each
+    -- item joins at most once even when several of its specials apply
+    -- here: the break ends the zone scan at the first hit.
+    if not zoneCovered then
+        local applying = GetApplyingSpecialCases(inInstance, nameKeys)
+        if #applying > 0 then
+            local applyingByID = {}
+            for _, zoneID in ipairs(applying) do
+                applyingByID[zoneID] = true
+            end
+            for itemID, entry in pairs(configDB.items) do
+                if not equippedItemIDs[itemID] then
+                    for zoneID in pairs(entry.zones) do
+                        if applyingByID[zoneID] then
+                            table.insert(missing, entry)
+                            break
+                        end
+                    end
+                end
+            end
         end
     end
 
@@ -575,7 +767,7 @@ local function GetMissingReminderItems()
         local rightName = right.name or ""
         return leftName < rightName
     end)
-    return missing
+    return missing, zoneCovered
 end
 
 -- ---------------------------------------------------------------------------
@@ -697,7 +889,16 @@ local function BuildExportString()
             table.insert(itemIDs, itemID)
             for mapID in pairs(zones) do
                 if zoneNameByID[mapID] == nil then
-                    zoneNameByID[mapID] = configDB.zoneCache[mapID] or ""
+                    -- Special cases resolve by their registry name: the
+                    -- cache has no entry for them, so the plain lookup
+                    -- would export an empty name and the assignment
+                    -- would be dropped on import.
+                    local specialCase = SPECIAL_ZONE_CASES[mapID]
+                    if specialCase ~= nil then
+                        zoneNameByID[mapID] = specialCase.name
+                    else
+                        zoneNameByID[mapID] = configDB.zoneCache[mapID] or ""
+                    end
                 end
             end
         end
@@ -961,17 +1162,25 @@ local function ImportFromString(text, mode)
     for exportedID, exportedName in pairs(parsed.zoneNames) do
         local localID = nil
         if exportedName ~= "" then
-            -- A known name wins: learned ids are per character, so the
-            -- exported id is only a hint.
-            localID = FindZoneIDByName(exportedName)
+            -- Special cases resolve to their fixed ids first: they are
+            -- constants, not cache entries, and must never become a
+            -- learned cache name here.
+            localID = FindSpecialCaseByName(exportedName)
+            if localID == nil then
+                -- A known name wins: learned ids are per character, so
+                -- the exported id is only a hint.
+                localID = FindZoneIDByName(exportedName)
+            end
             if localID == nil then
                 localID = CacheNewZoneName(exportedName)
             end
-        elseif configDB.zoneCache[exportedID] ~= nil then
+        elseif configDB.zoneCache[exportedID] ~= nil
+            or SPECIAL_ZONE_CASES[exportedID] ~= nil then
             -- No name to fall back on: trust the id only when this client
-            -- knows it. An unknown bare id could be another character's
-            -- learned id, and trusting it could attach the assignment to
-            -- a different zone.
+            -- knows it -- a cached zone, or a special-case constant (the
+            -- same on every client). An unknown bare id could be another
+            -- character's learned id, and trusting it could attach the
+            -- assignment to a different zone.
             localID = exportedID
         end
         resolvedZones[exportedID] = localID
@@ -1363,7 +1572,9 @@ local function EvaluateZoneState()
     local zoneLabel = GetBannerZoneLabel()
     if #missing > 0 and zoneLabel ~= nil and zoneLabel ~= "" then
         ShowBanner(missing, zoneLabel)
-    else
+    elseif bannerFrame ~= nil and bannerFrame:IsShown() then
+        -- Guarded so the evaluation ticker's repeat runs do not re-hide
+        -- an already hidden banner every second.
         HideBanner()
     end
 end
@@ -1395,6 +1606,21 @@ local function ScheduleZoneRecheck()
             EvaluateZoneState()
         end
     end)
+end
+
+-- State-based special cases change without any event: riding into a lake
+-- fires no zone change, so <Swimming> would never be re-evaluated. A
+-- slow ticker re-evaluates through every state change; identical
+-- evaluations return early inside ShowBanner, and the nothing-to-show
+-- path above only acts on a visible banner, so the repeat is free.
+local specialTickerStarted = false
+
+local function StartSpecialCaseTicker()
+    if specialTickerStarted or C_Timer.NewTicker == nil then
+        return
+    end
+    specialTickerStarted = true
+    C_Timer.NewTicker(1, EvaluateZoneState)
 end
 
 -- ---------------------------------------------------------------------------
@@ -1480,6 +1706,7 @@ RegisterEvent("PLAYER_ENTERING_WORLD", function()
     EvaluateZoneState()
     ScheduleZoneRecheck()
     ScheduleZoneEnumeration()
+    StartSpecialCaseTicker()
 end)
 
 -- Loot and bag changes are the main scan triggers; the scan also re-checks
@@ -1618,9 +1845,40 @@ slashCmdList.DRESSFORTHEOCCASION = function(msg)
         print("  GetBestMapForUnit: "
             .. (bestMapID ~= nil and tostring(bestMapID) or "<none>"))
         -- The reminder matching reads this too: outside an instance the
-        -- name fallback skips seeded/learned instance entries.
-        print("  in instance: "
-            .. (IsInInstance() == true and "yes" or "no"))
+        -- name fallback skips seeded/learned instance entries, and the
+        -- special cases gate on it.
+        local inInstance = IsInInstance() == true
+        print("  in instance: " .. (inInstance and "yes" or "no"))
+        -- One decision pass drives both the reminders list and the
+        -- special-case state below.
+        local missing, zoneCovered = GetMissingReminderItems()
+        local nameKeys = {}
+        for _, zoneName in ipairs({ currentZoneName, rawZoneName }) do
+            if zoneName ~= nil and zoneName ~= "" then
+                nameKeys[string.lower(zoneName)] = true
+            end
+        end
+        -- The special cases' live state: which fallbacks apply here, or
+        -- why none does.
+        if not HasAnySpecialAssignment() then
+            print("  special cases: (none assigned)")
+        elseif zoneCovered then
+            print("  special cases: suppressed - a specific assignment"
+                .. " covers this zone")
+        else
+            local applyingNames = {}
+            for _, zoneID in ipairs(GetApplyingSpecialCases(inInstance,
+                nameKeys)) do
+                table.insert(applyingNames, SPECIAL_ZONE_CASES[zoneID].name)
+            end
+            if #applyingNames == 0 then
+                print("  special cases: fallback active, but no special"
+                    .. " applies here")
+            else
+                print("  special cases: fallback active - "
+                    .. table.concat(applyingNames, ", "))
+            end
+        end
         print("  evaluating as: " .. (currentZoneName or "<none>")
             .. " (map "
             .. (currentZoneMapID ~= nil and tostring(currentZoneMapID)
@@ -1632,7 +1890,6 @@ slashCmdList.DRESSFORTHEOCCASION = function(msg)
         table.sort(worn)
         print("  equipped item ids: "
             .. (next(worn) ~= nil and table.concat(worn, ", ") or "(none)"))
-        local missing = GetMissingReminderItems()
         if #missing == 0 then
             print("  reminders for this zone: (none)")
         else

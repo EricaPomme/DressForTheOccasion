@@ -5,6 +5,19 @@
 - [Version 1.1.0](#version-110---2026-12-20)
 - [Version 1.0.0](#version-100---2026-12-20)
 
+## Recent Changes
+
+### Added
+
+- Special-case zone assignments: an item can be assigned to a condition
+  instead of a place -- **\<Any Outdoor Area\>**, **\<Any City\>**,
+  **\<In Instance\>**, **\<Swimming\>** or **\<Anywhere\>** -- from rows
+  pinned at the top of the zone picker. These fire wherever no item has a
+  specific
+  zone assignment for the current location; one specific assignment covers
+  its place and silences every fallback there. `/dfto debug` reports which
+  special cases are live and whether the zone is covered or unassigned.
+
 ## Version 1.1.0 - 2026-12-20
 
 ### Added - 1.1.0

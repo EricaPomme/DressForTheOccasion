@@ -182,6 +182,14 @@ local function GetItemPlainName(itemID)
 end
 
 local function GetZoneDisplayName(mapID)
+    -- Special cases resolve by their registry name: they are not cache
+    -- entries, so the cache lookup below would fall through to the bare
+    -- "Zone <id>" placeholder.
+    local specialCases = DressForTheOccasion.SPECIAL_ZONE_CASES
+    local specialCase = specialCases ~= nil and specialCases[mapID] or nil
+    if specialCase ~= nil then
+        return specialCase.name
+    end
     local config = DressForTheOccasionDB
     local name = nil
     if config ~= nil and config.zoneCache ~= nil then
@@ -701,10 +709,17 @@ local function EnsurePickerRow(mapID)
     end)
     AddTooltipHandler(row, function()
         local lines = {}
-        -- Seeded synthetic ids carry no meaning for a player; only real
-        -- uiMapIDs are worth showing.
+        local specialCases = DressForTheOccasion.SPECIAL_ZONE_CASES
+        local specialCase = specialCases ~= nil and specialCases[mapID] or nil
+        if specialCase ~= nil then
+            table.insert(lines, specialCase.description)
+        end
+        -- Seeded synthetic ids and the special-case ids carry no meaning
+        -- for a player; only real uiMapIDs are worth showing.
         local syntheticBase = DressForTheOccasion.SYNTHETIC_ZONE_ID_BASE
-        if mapID < (syntheticBase or math.huge) then
+        local specialBase = DressForTheOccasion.SPECIAL_ZONE_ID_BASE
+        if specialCase == nil
+            and mapID < (specialBase or syntheticBase or math.huge) then
             table.insert(lines, "Zone ID: " .. mapID)
         end
         local entry = GetItemEntry(pickerItemID)
@@ -722,8 +737,9 @@ local function EnsurePickerRow(mapID)
     return row
 end
 
--- Position every picker row: the full zone list alphabetically, narrowed by
--- the picker's filter box, with already-assigned zones dimmed.
+-- Position every picker row: the special-case options pinned above the
+-- full alphabetical zone list, all narrowed by the picker's filter box,
+-- with already-assigned rows dimmed.
 function RebuildPickerRows()
     if pickerFrame == nil or not pickerFrame:IsShown() then
         return
@@ -734,42 +750,64 @@ function RebuildPickerRows()
     local zones = GetSortedZoneList()
     local width = pickerScrollContent:GetWidth() or 290
     local y = 0
+    local rowCount = 0
 
-    for _, zone in ipairs(zones) do
+    local function PlaceRow(mapID, name)
         local matches = filter == ""
-            or string.find(string.lower(zone.name), filter, 1, true) ~= nil
-            or string.find(tostring(zone.mapID), filter, 1, true) ~= nil
-        if matches then
-            local row = EnsurePickerRow(zone.mapID)
-            row:ClearAllPoints()
-            row:SetPoint("TOPLEFT", pickerScrollContent, "TOPLEFT", 0, -y)
-            row:SetWidth(width)
-            row.nameText:SetText(zone.name)
-            local entry = GetItemEntry(pickerItemID)
-            local assigned = entry ~= nil and entry.zones[zone.mapID] == true
-            row.nameText
-                :SetFontObject(assigned and "GameFontDisable"
-                    or "GameFontHighlight")
-            row.selTexture:SetShown(zone.mapID == pickerSelectedMapID)
-            row:Show()
-            y = y + ZONE_ROW_HEIGHT
-        else
-            local row = pickerRows[zone.mapID]
+            or string.find(string.lower(name), filter, 1, true) ~= nil
+            or string.find(tostring(mapID), filter, 1, true) ~= nil
+        if not matches then
+            local row = pickerRows[mapID]
             if row ~= nil then
                 row:Hide()
             end
+            return
+        end
+        local row = EnsurePickerRow(mapID)
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", pickerScrollContent, "TOPLEFT", 0, -y)
+        row:SetWidth(width)
+        row.nameText:SetText(name)
+        local entry = GetItemEntry(pickerItemID)
+        local assigned = entry ~= nil and entry.zones[mapID] == true
+        row.nameText
+            :SetFontObject(assigned and "GameFontDisable"
+                or "GameFontHighlight")
+        row.selTexture:SetShown(mapID == pickerSelectedMapID)
+        row:Show()
+        y = y + ZONE_ROW_HEIGHT
+        rowCount = rowCount + 1
+    end
+
+    -- The special cases pin above the alphabetical list: they are
+    -- conditions rather than places, and the top slot is where the odd
+    -- one out belongs. They filter like any row.
+    local specialCases = DressForTheOccasion.SPECIAL_ZONE_CASES
+    if specialCases ~= nil then
+        local specialIDs = {}
+        for zoneID in pairs(specialCases) do
+            table.insert(specialIDs, zoneID)
+        end
+        table.sort(specialIDs)
+        for _, zoneID in ipairs(specialIDs) do
+            PlaceRow(zoneID, specialCases[zoneID].name)
         end
     end
 
-    if #zones == 0 then
-        pickerEmptyHint
-            :SetText("No zones cached yet - try again in a few seconds.")
-        pickerEmptyHint:SetPoint("TOPLEFT", pickerScrollContent, "TOPLEFT",
-            6, -2)
-        pickerEmptyHint:Show()
-        pickerScrollContent:SetHeight(24)
-    elseif y == 0 then
-        pickerEmptyHint:SetText("No zones match the filter.")
+    for _, zone in ipairs(zones) do
+        PlaceRow(zone.mapID, zone.name)
+    end
+
+    if rowCount == 0 then
+        -- Nothing matched. With an empty filter that means the cache is
+        -- still empty (the pinned special cases would have shown
+        -- otherwise); with a filter it is a filter miss.
+        if filter == "" then
+            pickerEmptyHint
+                :SetText("No zones cached yet - try again in a few seconds.")
+        else
+            pickerEmptyHint:SetText("No zones match the filter.")
+        end
         pickerEmptyHint:SetPoint("TOPLEFT", pickerScrollContent, "TOPLEFT",
             6, -2)
         pickerEmptyHint:Show()
