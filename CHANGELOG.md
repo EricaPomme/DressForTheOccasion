@@ -2,12 +2,13 @@
 
 ## Table of Contents
 
+- [Version 1.2.0](#version-120---2026-12-20)
 - [Version 1.1.0](#version-110---2026-12-20)
 - [Version 1.0.0](#version-100---2026-12-20)
 
-## Recent Changes
+## Version 1.2.0 - 2026-12-20
 
-### Added
+### Added - 1.2.0
 
 - Special-case zone assignments: an item can be assigned to a condition
   instead of a place -- **\<Any Outdoor Area\>**, **\<Any City\>**,
