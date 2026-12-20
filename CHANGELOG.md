@@ -13,10 +13,16 @@
   instead of a place -- **\<Any Outdoor Area\>**, **\<Any City\>**,
   **\<In Instance\>**, **\<Swimming\>** or **\<Anywhere\>** -- from rows
   pinned at the top of the zone picker. These fire wherever no item has a
-  specific
-  zone assignment for the current location; one specific assignment covers
-  its place and silences every fallback there. `/dfto debug` reports which
-  special cases are live and whether the zone is covered or unassigned.
+  specific zone assignment for the current location; one specific
+  assignment covers its place and silences every fallback there.
+  `/dfto debug` reports which special cases are live and whether the zone
+  is covered or unassigned.
+
+- Rarity colours in the panel: item names render in the item's quality
+  colour -- a green uncommon such as Carrot on a Stick shows green -- with
+  the tooltip title tinted to match. The colour comes from the client's own
+  quality palette, falling back to the quality stored in the item's link
+  for gear whose data is not loaded yet.
 
 ## Version 1.1.0 - 2026-12-20
 

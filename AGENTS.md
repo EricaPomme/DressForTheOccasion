@@ -36,7 +36,20 @@ living inside the Forever client's `Interface/AddOns/` path.
   `/run print((select(4, GetBuildInfo())))`.
 - Legacy bare globals are gone: use `C_Item.GetItemInfo`, `C_Container.*`,
   `C_Timer.*`, `C_Map.*`. Never call bare `GetItemInfo` /
-  `GetContainerItemInfo`.
+  `GetContainerItemInfo`. The removals continue past the ones this addon
+  uses: the bare `GetItemQualityColor` global is nil here (deprecated
+  10.2.6, fallback removed 12.1.5) -- the live API is
+  `C_Item.GetItemQualityColor(quality)` with the same returns. Nil-guarding
+  a gone global silently skips the code that depends on it (the panel's
+  rarity tints rendered white for a whole session that way, found
+  2026-12-20).
+- Item hyperlinks on this client carry a **named** colour escape, not raw
+  RGB: `C_Item.GetItemInfo`'s link reads
+  `|cnIQ<quality>:|Hitem:...|h[Name]|h|r` (e.g. Carrot on a Stick is
+  `|cnIQ2:`). A `|c` escape followed by non-hex means "named colour
+  `IQ<quality>`", so a `^|c%x%x` parse matches nothing; read the quality
+  from `^|cnIQ(%d+):` and feed it to the colour API instead (found
+  2026-12-20).
 - The `INVTYPE_*` globals are localized display strings ("Bag", "Trinket"),
   not the tokens `GetItemInfo` returns ("INVTYPE_BAG", "INVTYPE_TRINKET").
   The original gear filter keyed its slot blacklist with the globals, no
@@ -229,6 +242,10 @@ living inside the Forever client's `Interface/AddOns/` path.
   taint the combat sequence; the addon only reminds.
 - **Panel**: item filter box (name or ID), manual Rescan button, and a
   scroll list of items sorted alphabetically.
+  Item names render in the item's rarity colour (`C_Item.GetItemQualityColor`
+  on the quality `C_Item.GetItemInfo` reports, falling back to the quality
+  named in the stored link's leading `|cnIQ<n>:` escape while the client's
+  item data is still uncached; white until either source is known).
   Each item row expands (chevron; session-local state -- every open of
   the panel starts with all rows collapsed) to its
   assigned zones alphabetically with an X remove button each, plus an

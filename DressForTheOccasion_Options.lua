@@ -106,15 +106,21 @@ local isInWorld = false
 -- Attach a tooltip to a frame: linesFn returns the lines at hover time, so
 -- tooltips reflect the config on every hover. The optional titleFn names
 -- the row or control being hovered; without it the tooltip is body-only.
+-- titleFn may also return an RGB tint for the title (item rows tint
+-- themselves with the item's rarity colour); without one the title is white.
 local function AddTooltipHandler(frame, linesFn, titleFn)
     frame:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        local title = nil
+        local title, titleR, titleG, titleB
         if titleFn ~= nil then
-            title = titleFn()
+            title, titleR, titleG, titleB = titleFn()
         end
         if title ~= nil and title ~= "" then
-            GameTooltip:SetText(title, 1, 1, 1)
+            if titleR ~= nil then
+                GameTooltip:SetText(title, titleR, titleG, titleB)
+            else
+                GameTooltip:SetText(title, 1, 1, 1)
+            end
         end
         for _, line in ipairs(linesFn()) do
             GameTooltip:AddLine(line, 1, 1, 1, true)
@@ -179,6 +185,68 @@ local function GetItemPlainName(itemID)
         return entry.name
     end
     return "Item " .. itemID
+end
+
+-- The colour for a numeric quality: C_Item.GetItemQualityColor is the
+-- current API -- the bare GetItemQualityColor global was deprecated in
+-- 10.2.6 and its fallback removed in 12.1.5, so it is nil on this client.
+-- The global is kept as the older-families fallback. Trimmed to RGB either
+-- way: both also return the colour's hex escape, which would leak into
+-- multi-return callers.
+local function GetQualityColorRGB(quality)
+    if C_Item ~= nil and C_Item.GetItemQualityColor ~= nil then
+        local r, g, b = C_Item.GetItemQualityColor(quality)
+        return r, g, b
+    end
+    if GetItemQualityColor ~= nil then
+        local r, g, b = GetItemQualityColor(quality)
+        return r, g, b
+    end
+    return nil
+end
+
+-- The item's rarity colour as RGB (0 to 1), or nil when unknown. Primary
+-- source is the quality C_Item.GetItemInfo reports for the item's data, fed
+-- through GetQualityColorRGB, so the tint always matches the client's own
+-- rarity palette (Carrot on a Stick = uncommon = green). For items whose
+-- client data is not cached yet -- banked gear, a fresh /reload -- the
+-- stored link carries the quality in its leading colour escape, either the
+-- named form this client family writes (|cnIQ<quality>:) or the raw
+-- |cAARRGGBB of older ones, so the tint shows immediately instead of
+-- waiting for the data load. Callers keep the plain highlight colour when
+-- this returns nil.
+local function GetItemQualityColorRGB(itemID)
+    if C_Item ~= nil and C_Item.GetItemInfo ~= nil then
+        local _, _, quality = C_Item.GetItemInfo(itemID)
+        if quality ~= nil then
+            local r, g, b = GetQualityColorRGB(quality)
+            if r ~= nil then
+                return r, g, b
+            end
+        end
+    end
+    local entry = GetItemEntry(itemID)
+    local link = entry ~= nil and entry.link or nil
+    if link ~= nil then
+        -- This client family names the quality in the escape; the quality
+        -- feeds the same API lookup as the live path above.
+        local namedQuality = string.match(link, "^|cnIQ(%d+):")
+        if namedQuality ~= nil then
+            local r, g, b = GetQualityColorRGB(tonumber(namedQuality))
+            if r ~= nil then
+                return r, g, b
+            end
+        end
+        -- Older families bake the RGB into the escape; the first two hex
+        -- digits are the alpha byte, always ff.
+        local hex = string.match(link, "^|c%x%x(%x%x%x%x%x%x)")
+        if hex ~= nil then
+            return tonumber(string.sub(hex, 1, 2), 16) / 255,
+                tonumber(string.sub(hex, 3, 4), 16) / 255,
+                tonumber(string.sub(hex, 5, 6), 16) / 255
+        end
+    end
+    return nil
 end
 
 local function GetZoneDisplayName(mapID)
@@ -375,7 +443,9 @@ local function EnsureItemRow(itemID)
         table.insert(lines, "Click to expand or collapse.")
         return lines
     end, function()
-        return GetItemPlainName(itemID)
+        -- The extra RGB return tints the tooltip title with the item's
+        -- rarity colour; a nil tint falls back to the plain white title.
+        return GetItemPlainName(itemID), GetItemQualityColorRGB(itemID)
     end)
 
     itemRows[itemID] = row
@@ -515,6 +585,15 @@ function RelayoutList()
         local count = GetItemZoneCount(itemID)
         local badge = count > 0 and (" (" .. count .. ")") or ""
         row.nameText:SetText(GetItemPlainName(itemID) .. badge)
+        -- Rarity tint over the whole line (name and count badge alike). When
+        -- the quality is unknown yet the font object's own white stays, the
+        -- same look as before this tint existed.
+        local qualityR, qualityG, qualityB = GetItemQualityColorRGB(itemID)
+        if qualityR ~= nil then
+            row.nameText:SetTextColor(qualityR, qualityG, qualityB)
+        else
+            row.nameText:SetTextColor(1, 1, 1)
+        end
         ApplyIcon(row, itemID)
         local expanded = IsItemExpanded(itemID)
         row.chevron:SetRotation(expanded and math.pi / 2 or -math.pi)
