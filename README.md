@@ -76,6 +76,12 @@ Open the panel with `/dfto`:
   same gear rules as scanning, so another class's configuration imports
   with its unusable items skipped and counted on the status line.
 
+![The Import / Export window over the configuration panel.](doc/img/screenshot-import-export.png)
+
+*The panel with the Import / Export window open: the export string is
+pre-selected -- press **Ctrl+C** to copy it -- and the import box takes a
+pasted string for **Merge import** or **Replace import**.*
+
 Choices persist per character in the SavedVariables file
 (`WTF\Account\<account>\SavedVariables\DressForTheOccasion.lua`), which the
 addon creates on first save. To reset everything, delete that file and
