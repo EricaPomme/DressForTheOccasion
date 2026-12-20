@@ -50,7 +50,9 @@ $payloadItems = @(
     'DressForTheOccasion_Options.lua',
     'DressForTheOccasion.toc',
     'LICENSE',
-    'README.md'
+    'README.md',
+    'doc\img\screenshot-config.jpg',
+    'doc\img\screenshot-banner.png'
 )
 $addonName = 'DressForTheOccasion'
 
@@ -171,8 +173,17 @@ if ($existing) {
 New-Item -Path $targetFolder -ItemType Directory -Force | Out-Null
 
 foreach ($item in $payloadItems) {
+    # Payload items may live in subfolders (doc\img): create the item's
+    # destination directory before copying. The variable is deliberately not
+    # named $destination -- that would collide with this script's validated
+    # $Destination parameter and re-trigger its ValidateScript on assignment.
+    $itemTarget = Join-Path -Path $targetFolder -ChildPath $item
+    $itemTargetDir = Split-Path -Path $itemTarget -Parent
+    if (-not (Test-Path -LiteralPath $itemTargetDir -PathType Container)) {
+        New-Item -Path $itemTargetDir -ItemType Directory -Force | Out-Null
+    }
     Copy-Item -LiteralPath (Join-Path -Path $repoRoot -ChildPath $item) `
-        -Destination (Join-Path -Path $targetFolder -ChildPath $item) -Force
+        -Destination $itemTarget -Force
 }
 
 # --- Post-copy verification and summary.

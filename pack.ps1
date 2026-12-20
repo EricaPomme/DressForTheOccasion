@@ -52,7 +52,9 @@ $payloadItems = @(
     'DressForTheOccasion_Options.lua',
     'DressForTheOccasion.toc',
     'LICENSE',
-    'README.md'
+    'README.md',
+    'doc\img\screenshot-config.jpg',
+    'doc\img\screenshot-banner.png'
 )
 $addonName = 'DressForTheOccasion'
 
@@ -100,8 +102,15 @@ try {
     New-Item -Path $wrapper -ItemType Directory -Force | Out-Null
 
     foreach ($item in $requiredItems) {
+        # Payload items may live in subfolders (doc\img): mirror the
+        # directory structure in the staged wrapper.
+        $itemTarget = Join-Path -Path $wrapper -ChildPath $item
+        $itemTargetDir = Split-Path -Path $itemTarget -Parent
+        if (-not (Test-Path -LiteralPath $itemTargetDir -PathType Container)) {
+            New-Item -Path $itemTargetDir -ItemType Directory -Force | Out-Null
+        }
         Copy-Item -LiteralPath (Join-Path -Path $repoRoot -ChildPath $item) `
-            -Destination (Join-Path -Path $wrapper -ChildPath $item) -Force
+            -Destination $itemTarget -Force
     }
     # Under -WhatIf the staging tree was never actually created; fall back
     # to the manifest count so the summary does not crash on a dry run.

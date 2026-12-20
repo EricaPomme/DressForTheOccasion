@@ -1,5 +1,7 @@
 # DressForTheOccasion
 
+![The reminder banner for Scholomance telling you to equip the Argent Dawn Commission.](doc/img/screenshot-banner.png)
+
 Reminds you to equip the right gear for the zone you are entering. Assign
 zones to items once -- "wear the Argent Dawn Commission in Stratholme" --
 and whenever you enter or spawn into a configured zone without the item
@@ -45,6 +47,11 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
 
 ## Configuration
 
+![The DressForTheOccasion configuration panel and the zone picker.](doc/img/screenshot-config.jpg)
+
+*The panel with the Argent Dawn Commission expanded (left) and the zone
+picker about to assign Scholomance to it (right).*
+
 Open the panel with `/dfto`:
 
 - **Filter box** -- narrows the item list by name or item ID.
@@ -82,8 +89,9 @@ Run `install.ps1` from the repository root. It resolves the Forever client's
 AddOns folder automatically (Blizzard registry keys, then well-known install
 roots), clean-replaces any existing `DressForTheOccasion` folder there, and
 copies the payload: `DressForTheOccasion.lua`,
-`DressForTheOccasion_Options.lua`, `DressForTheOccasion.toc`, `LICENSE`, and
-`README.md`. Packaging tooling never lands in the installed folder.
+`DressForTheOccasion_Options.lua`, `DressForTheOccasion.toc`, `LICENSE`,
+`README.md`, and the screenshots under `doc\img`. Packaging tooling never
+lands in the installed folder.
 
 ```powershell
 .\install.ps1                                  # auto-detected destination
