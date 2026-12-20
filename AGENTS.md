@@ -73,6 +73,12 @@ living inside the Forever client's `Interface/AddOns/` path.
   the Settings API on this client. No installed addon on this client uses
   `UIDropDownMenu` either, so the zone picker is a plain scroll list rather
   than a dropdown.
+- `UI-DialogBox-Background` reads as translucent: two windows built
+  identically with it rendered different interior shades over different
+  world content (observed 2026-12-19: the picker read darker than the
+  panel with both backdrops untouched). The config windows therefore use
+  a solid `Interface\\Buttons\\WHITE8X8` fill tinted by
+  `CONFIG_UI_BACKDROP_COLOR`, keeping the ornate DialogBox border.
 - SavedVariables (`## SavedVariablesPerCharacter: DressForTheOccasionDB`) are
   only guaranteed loaded when `ADDON_LOADED` names the addon; both files
   initialize through it. The panel reads and writes `DressForTheOccasionDB`
@@ -163,7 +169,8 @@ living inside the Forever client's `Interface/AddOns/` path.
   Add zone. Assigned zones are dimmed and unselectable there. The picker is
   a separate frame because a scroll frame nested inside the panel's scroll
   frame would fight over the mouse wheel. Both windows take their opacity
-  from `CONFIG_UI_ALPHA` at the top of `DressForTheOccasion_Options.lua`
+  from `CONFIG_UI_ALPHA` and their opaque interior shade from
+  `CONFIG_UI_BACKDROP_COLOR` at the top of `DressForTheOccasion_Options.lua`
   (1 is fully opaque).
 
 ## Code constraints

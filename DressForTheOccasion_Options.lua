@@ -34,6 +34,12 @@
 -- value fades the whole window (backdrop, text, controls) uniformly. Faded
 -- windows stay fully interactive: alpha is visual only.
 local CONFIG_UI_ALPHA = 1.0
+-- CONFIG_UI_BACKDROP_COLOR: the opaque interior shade of the config windows
+-- (RGB, 0 to 1). UI-DialogBox-Background carries baked-in alpha, so the old
+-- interiors composited over the world behind each window and read
+-- differently depending on the scene; a solid fill renders identically
+-- everywhere. The DialogBox border art stays.
+local CONFIG_UI_BACKDROP_COLOR = { 0.10, 0.11, 0.14 }
 -- ============================================================================
 
 -- Panel state, assigned by BuildPanel on ADDON_LOADED.
@@ -791,12 +797,15 @@ local function BuildZonePicker()
         UIParent, "BackdropTemplate")
     frame:SetSize(360, 440)
     frame:SetPoint("CENTER")
+    -- Solid opaque interior (see CONFIG_UI_BACKDROP_COLOR): the old
+    -- DialogBox background texture carries baked-in alpha.
     frame:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+        bgFile = "Interface\\Buttons\\WHITE8X8",
         edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        tile = true, tileSize = 32, edgeSize = 32,
+        edgeSize = 32,
         insets = { left = 8, right = 8, top = 8, bottom = 8 },
     })
+    frame:SetBackdropColor(unpack(CONFIG_UI_BACKDROP_COLOR))
     frame:SetAlpha(CONFIG_UI_ALPHA)
     -- Above the panel so the picker floats over it while open.
     frame:SetFrameStrata("FULLSCREEN_DIALOG")
@@ -926,12 +935,15 @@ local function BuildPanel()
         "BackdropTemplate")
     frame:SetSize(620, 520)
     frame:SetPoint("CENTER")
+    -- Solid opaque interior (see CONFIG_UI_BACKDROP_COLOR): the old
+    -- DialogBox background texture carries baked-in alpha.
     frame:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+        bgFile = "Interface\\Buttons\\WHITE8X8",
         edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        tile = true, tileSize = 32, edgeSize = 32,
+        edgeSize = 32,
         insets = { left = 8, right = 8, top = 8, bottom = 8 },
     })
+    frame:SetBackdropColor(unpack(CONFIG_UI_BACKDROP_COLOR))
     frame:SetAlpha(CONFIG_UI_ALPHA)
     frame:SetFrameStrata("HIGH")
     frame:SetToplevel(true)
