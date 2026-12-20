@@ -17,7 +17,7 @@
 -- FORGOTTEN_OUTFIT_SAY_CHANCE: the chance (0 to 1) that entering combat in a
 -- zone with a reminder item you are not wearing produces the silly say line
 -- ("I'm so silly! I forgot to dress for the occasion! ..."). 0 disables the
--- feature entirely, the same as a false switch would.
+-- feature entirely. Spoilsport.
 local FORGOTTEN_OUTFIT_SAY_CHANCE = 0.10
 -- ============================================================================
 
