@@ -389,6 +389,7 @@ local SPECIAL_ZONE_ANY_CITY = SPECIAL_ZONE_ID_BASE + 2
 local SPECIAL_ZONE_IN_INSTANCE = SPECIAL_ZONE_ID_BASE + 3
 local SPECIAL_ZONE_SWIMMING = SPECIAL_ZONE_ID_BASE + 4
 local SPECIAL_ZONE_ANYWHERE = SPECIAL_ZONE_ID_BASE + 5
+local SPECIAL_ZONE_MOUNTED = SPECIAL_ZONE_ID_BASE + 6
 
 -- Major cities, matched case-insensitively against the zone-level name
 -- keys. The client's exact zone text matters: verify with /dfto debug
@@ -458,6 +459,19 @@ local SPECIAL_ZONE_CASES = {
             .. " indoors and out.",
         applies = function(_ctx)
             return true
+        end,
+    },
+    [SPECIAL_ZONE_MOUNTED] = {
+        name = "<Mounted>",
+        description = "Fires while mounted, in or out of instances, when"
+            .. " the current zone has no specific assignment.",
+        applies = function(_ctx)
+            -- Feature-detected like IsSwimming above: a missing global
+            -- must mean "never fires", not a Lua error.
+            if IsMounted == nil then
+                return false
+            end
+            return IsMounted() == true
         end,
     },
 }
@@ -1707,8 +1721,9 @@ local function ScheduleZoneRecheck()
     end)
 end
 
--- State-based special cases change without any event: riding into a lake
--- fires no zone change, so <Swimming> would never be re-evaluated. A
+-- State-based special cases change without any event: mounting up or
+-- riding into a lake fires no zone change, so <Mounted> and <Swimming>
+-- would never be re-evaluated. A
 -- slow ticker re-evaluates through every state change; identical
 -- evaluations return early inside ShowBanner, and the nothing-to-show
 -- path above only acts on a visible banner, so the repeat is free.

@@ -134,7 +134,8 @@ living inside the Forever client's `Interface/AddOns/` path.
   `zones` keys may also be special-case pseudo-ids (90001+, the
   `SPECIAL_ZONE_CASES` registry exposed on the shared namespace:
   `<Any Outdoor Area>`, `<Any City>`, `<In Instance>`, `<Swimming>`,
-  `<Anywhere>`) -- conditions rather than places, never cache entries.
+  `<Anywhere>`, `<Mounted>`) -- conditions rather than places, never cache
+  entries.
   Items persist once seen, so gear
   parked in the bank stays configurable; scans refresh `lastSeen` and fill
   missing display data. `configVersion` exists for future migrations; there
@@ -188,8 +189,9 @@ living inside the Forever client's `Interface/AddOns/` path.
   (there is no indoor/outdoor API beyond that on this client), `<Any
   City>` is a case-insensitive zone-text list (Stormwind City, Ironforge,
   Darnassus, Orgrimmar, Undercity, Thunder Bluff), `<In Instance>` is any
-  instance, `<Swimming>` is `IsSwimming()`, `<Anywhere>` always applies.
-  Swimming changes with no event, so evaluations also run on a 1 s
+  instance, `<Swimming>` is `IsSwimming()`, `<Mounted>` is `IsMounted()`,
+  `<Anywhere>` always applies.
+  Swimming and mounting change with no event, so evaluations also run on a 1 s
   `C_Timer.NewTicker` started on `PLAYER_ENTERING_WORLD`; identical
   evaluations already return early in the banner signature check.
   `/dfto debug` prints the `IsInInstance()`
@@ -377,7 +379,8 @@ living inside the Forever client's `Interface/AddOns/` path.
   capital (`/dfto debug` shows whether the city list matched; correct
   `CITY_ZONE_NAMES` if a client spelling differs). `<Swimming>` toggles
   within about a second of entering or leaving water (the evaluation
-  ticker; `C_Timer.NewTicker` must exist). Export, delete the
+  ticker; `C_Timer.NewTicker` must exist); `<Mounted>` toggles the same
+  way on mounting up and dismounting. Export, delete the
   SavedVariables file, reload, replace import -- the special assignments
   come back; importing on a client whose registry lacks a special name
   must not create a learned cache entry for it.

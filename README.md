@@ -32,8 +32,8 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
   in the game (subzones such as Booty Bay join the list as you visit
   them), with the special cases pinned at the top.
 - Special cases are fallbacks: assign an item to **\<Any Outdoor Area\>**,
-  **\<Any City\>**, **\<In Instance\>**, **\<Swimming\>** or
-  **\<Anywhere\>** and it is suggested in every matching place that no
+  **\<Any City\>**, **\<In Instance\>**, **\<Swimming\>**, **\<Mounted\>**
+  or **\<Anywhere\>** and it is suggested in every matching place that no
   item has a specific zone assignment for -- one configured zone covers
   that place and silences the fallbacks there until you leave it.
 - When you enter or spawn into a configured zone without the item equipped,
@@ -74,7 +74,7 @@ Open the panel with `/dfto`:
 - **Add zone...** -- opens the zone picker: a filter box and the full
   alphabetical zone list (zones, dungeons and visited subzones,
   deduplicated), with the special cases -- **\<Any Outdoor Area\>**,
-  **\<Any City\>**, **\<In Instance\>**, **\<Swimming\>**,
+  **\<Any City\>**, **\<In Instance\>**, **\<Swimming\>**, **\<Mounted\>**,
   **\<Anywhere\>** -- pinned at the top. Click a zone to select it, then
   press **Add zone**. Zones the item already has are dimmed. Escape or the
   close button dismisses the picker.

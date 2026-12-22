@@ -6,6 +6,14 @@
 - [Version 1.1.0](#version-110---2026-12-20)
 - [Version 1.0.0](#version-100---2026-12-20)
 
+## Recent Changes
+
+### Added
+
+- **\<Mounted\>** special case: an item assigned to it is suggested while
+  mounted, in or out of instances, in every place no other item covers.
+  It joins the special cases pinned at the top of the zone picker.
+
 ## Version 1.2.0 - 2026-12-20
 
 ### Added - 1.2.0
