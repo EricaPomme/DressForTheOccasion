@@ -1466,6 +1466,19 @@ local bannerSignature = nil
 -- the wiring stays nil and the banner goes inert; the user finishes manually.
 local bannerWiredID = nil
 local bannerAttempted = {}
+-- What the shown banner lists (item names joined with "|", no click
+-- wiring): the content a dismissal covers.
+local bannerContent = nil
+-- The content of the last dismissal (X button or auto-hide). The
+-- evaluation ticker re-decides the banner every second, so without this
+-- marker it would rebuild and re-show the same reminder within a second
+-- of either hide. Cleared when nothing is missing, on a loading-screen
+-- zone change, and by ShowBanner when the content differs.
+local bannerDismissedContent = nil
+-- True while the shown banner is the /dfto test sample: the ticker must
+-- not hide it, and dismissing it must not silence a later real reminder
+-- with the same content.
+local bannerIsTest = false
 
 -- Forward-declared: BuildBanner's click handler runs it, but the body needs
 -- EvaluateZoneState (defined below) for the not-in-bags path, so it is
@@ -1475,7 +1488,11 @@ local AttemptEquipBannerItem
 local BANNER_AUTO_HIDE_SECONDS = 15
 local BANNER_LINE_HEIGHT = 20
 
-local function HideBanner()
+-- recordDismissal: true when the hide is a user- or timer-driven dismissal
+-- (X button, auto-hide) that should cover the content it dismissed; nil or
+-- false when the hide is state maintenance (nothing missing, loading-screen
+-- zone change) and a later identical reminder must show again.
+local function HideBanner(recordDismissal)
     -- Bump the generation so a pending auto-hide no longer matches, and end
     -- the equip cycle: anything shown after this starts its sequence over.
     -- (ShowBanner also resets on a fresh appearance, which covers the
@@ -1484,6 +1501,8 @@ local function HideBanner()
     bannerSignature = nil
     bannerWiredID = nil
     bannerAttempted = {}
+    bannerDismissedContent = recordDismissal == true
+        and bannerContent or nil
     if bannerFrame ~= nil then
         bannerFrame:Hide()
     end
@@ -1531,16 +1550,39 @@ local function BuildBanner()
         "UIPanelCloseButton")
     closeButton:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -2)
     closeButton:SetScript("OnClick", function()
-        HideBanner()
+        -- Dismissing is a decision: the same reminder stays hidden (the
+        -- ticker re-decides every second and would rebuild it otherwise).
+        -- The test banner is exempt -- it is synthetic and must not
+        -- silence a later real reminder with the same content.
+        HideBanner(bannerIsTest ~= true)
     end)
 
     bannerFrame = frame
 end
 
-local function ShowBanner(missingEntries)
+-- isTest: the /dfto test sample banner. It is exempt from the ticker's
+-- hide path (the sample is shown while nothing is actually missing) and
+-- sets no dismissal marker.
+local function ShowBanner(missingEntries, isTest)
     if bannerFrame == nil then
         BuildBanner()
     end
+
+    -- The reminder content: what is missing, without the click wiring. A
+    -- dismissal covers this; a wiring change alone must not end one.
+    local names = {}
+    for _, record in ipairs(missingEntries) do
+        table.insert(names, record.entry.name or "?")
+    end
+    local content = table.concat(names, "|")
+
+    -- A dismissal sticks while the same content would be shown again: the
+    -- ticker re-decides every second and would otherwise resurrect the
+    -- dismissed banner within a second of the hide. New content ends it.
+    if not bannerFrame:IsShown() and content == bannerDismissedContent then
+        return
+    end
+    bannerDismissedContent = nil
 
     -- A banner appearing after the frame was hidden starts its equip cycle
     -- over: items attempted in the previous cycle are offered again.
@@ -1564,11 +1606,7 @@ local function ShowBanner(missingEntries)
     -- missing names are unchanged. This check must run before the generation
     -- bump: bumping first would leave the running timer invalidated and no
     -- new one scheduled.
-    local names = {}
-    for _, record in ipairs(missingEntries) do
-        table.insert(names, record.entry.name or "?")
-    end
-    local signature = table.concat(names, "|") .. "#" .. tostring(bannerWiredID)
+    local signature = content .. "#" .. tostring(bannerWiredID)
     if bannerFrame:IsShown() and signature == bannerSignature then
         return
     end
@@ -1576,6 +1614,8 @@ local function ShowBanner(missingEntries)
     bannerGeneration = bannerGeneration + 1
     local generation = bannerGeneration
     bannerSignature = signature
+    bannerContent = content
+    bannerIsTest = isTest == true
 
     bannerFrame.titleText:SetText("Dress for the occasion!")
 
@@ -1615,8 +1655,12 @@ local function ShowBanner(missingEntries)
 
     C_Timer.After(BANNER_AUTO_HIDE_SECONDS, function()
         if generation == bannerGeneration then
-            bannerFrame:Hide()
-            bannerSignature = nil
+            -- The auto-hide is a dismissal like the X button: record the
+            -- content it covered so the ticker does not rebuild the same
+            -- reminder a second later. The test banner records nothing --
+            -- it is synthetic and must not silence a later real reminder
+            -- with the same content.
+            HideBanner(bannerIsTest ~= true)
         end
     end)
 end
@@ -1632,13 +1676,29 @@ local function EvaluateZoneState()
     if configDB == nil then
         return
     end
+    -- Re-read the worn set together with the zone. The set is otherwise
+    -- only rebuilt by scans and equipment events, so every other
+    -- evaluation path (ticker, re-checks, zone events) would decide on a
+    -- snapshot: one captured while an equip transaction was still settling
+    -- would keep the banner up for an item already being worn until some
+    -- unrelated bag change happened to refresh it. Nineteen slot reads
+    -- per evaluation are cheap.
+    RefreshEquippedSet()
     local missing = GetMissingReminderItems()
     if #missing > 0 then
         ShowBanner(missing)
-    elseif bannerFrame ~= nil and bannerFrame:IsShown() then
-        -- Guarded so the evaluation ticker's repeat runs do not re-hide
-        -- an already hidden banner every second.
-        HideBanner()
+    else
+        -- Nothing is missing, so any dismissal marker has resolved: retire
+        -- it even while the banner is already hidden, or an unequip after
+        -- the resolution would stay silenced. Hide only a visible,
+        -- non-test banner -- guarded so the evaluation ticker's repeat
+        -- runs do not re-hide an already hidden banner every second, and
+        -- so the ticker cannot kill the /dfto test sample.
+        bannerDismissedContent = nil
+        if bannerFrame ~= nil and bannerFrame:IsShown()
+            and not bannerIsTest then
+            HideBanner(false)
+        end
     end
 end
 
@@ -1736,13 +1796,16 @@ local function ShowTestBanner()
     -- Prefer real configured reminders so the test reflects reality; fall
     -- back to the classic example so the banner is never empty.
     local missing = GetMissingReminderItems()
-    if #missing == 0 then
+    local isSample = #missing == 0
+    if isSample then
         -- The sample carries no itemID, so the banner's click wiring stays
         -- off and the test banner never equips anything.
         missing = { { itemID = nil,
             entry = { name = "Argent Dawn Commission" } } }
     end
-    ShowBanner(missing)
+    -- Only the sample is a test banner: a real reminder shown by /dfto test
+    -- behaves exactly like the real one, dismissal and all.
+    ShowBanner(missing, isSample)
 end
 
 local function PrintHelp()
@@ -1812,11 +1875,16 @@ RegisterEvent("BAG_UPDATE_DELAYED", ScanGear)
 -- scan re-runs and previously unusable items enter the list.
 RegisterEvent("PLAYER_LEVEL_UP", ScanGear)
 
--- Equipping or unequipping refreshes the equipped set and immediately
--- re-evaluates the banner: putting the item on hides the reminder.
+-- Equipping or unequipping re-evaluates the banner: putting the item on
+-- hides the reminder. The evaluation re-reads the worn set itself; the
+-- follow-up covers an equip transaction that settles just after the event,
+-- so a paperdoll read taken inside the event cannot leave the banner
+-- claiming an item is missing that is already being worn.
 RegisterEvent("PLAYER_EQUIPMENT_CHANGED", function()
-    RefreshEquippedSet()
     EvaluateZoneState()
+    C_Timer.After(0.25, function()
+        EvaluateZoneState()
+    end)
 end)
 
 RegisterEvent("ZONE_CHANGED", function()
@@ -1833,7 +1901,10 @@ end)
 -- reminder must not flash through the transition), then evaluate once the
 -- client has settled via the rechecks.
 RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
-    HideBanner()
+    -- Not a dismissal: the old zone's reminder must not flash through the
+    -- transition, but the new zone is a fresh occasion -- an identical
+    -- reminder there shows again via the re-checks below.
+    HideBanner(false)
     ScheduleZoneRecheck()
 end)
 

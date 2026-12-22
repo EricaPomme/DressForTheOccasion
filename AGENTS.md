@@ -223,7 +223,21 @@ living inside the Forever client's `Interface/AddOns/` path.
 - **Reminder banner** shows when the current zone has a configured item the
   character is not wearing: top centre, `FULLSCREEN_DIALOG` strata, one
   line per missing item (hyperlink for colour when cached), auto-hides
-  after 15 s, X button, hidden on loading-screen zone changes. The body
+  after 15 s, X button, hidden on loading-screen zone changes. Every
+  evaluation re-reads the worn set together with the zone (`RefreshEquippedSet`
+  inside `EvaluateZoneState`) -- the set is never carried across evaluations
+  as a snapshot, so an equip transaction that settled after
+  `PLAYER_EQUIPMENT_CHANGED` fired cannot leave the banner up for an item
+  already being worn; the equipment-change handler also schedules one
+  0.25 s follow-up evaluation for that settle window. The X button and the
+  15 s auto-hide are dismissals: they record the reminder content they
+  dismissed, and `ShowBanner` stays hidden while the same content would be
+  shown again -- otherwise the 1 s evaluation ticker would resurrect the
+  dismissed banner within a second of either hide. A dismissal ends when
+  the missing content changes, when nothing is missing any more (even while
+  hidden, so an unequip after the resolution re-nags), or on a
+  loading-screen zone change (a new zone is a fresh occasion even for
+  identical content). The body
   takes clicks and is wired to the first not-yet-attempted missing item in
   the alphabetical sequence -- that line reads "Click to equip:" in gold,
   the rest stay plain -- and a click equips the wired item from the bags
@@ -241,7 +255,10 @@ living inside the Forever client's `Interface/AddOns/` path.
   Identical-content evaluations
   return early *before* bumping the hide-timer generation -- reordering
   that would cancel the pending auto-hide without scheduling a new one.
-  `/dfto test` never wires (its sample entry has no itemID).
+  `/dfto test` never wires (its sample entry has no itemID); the sample
+  banner is exempt from the ticker's hide path and sets no dismissal
+  marker, while a real reminder shown by `/dfto test` behaves exactly like
+  the real one.
 - **The secret say**: on `PLAYER_REGEN_DISABLED`, when the current zone has
   a configured item that is not equipped, one roll per combat entry (flag
   reset on `PLAYER_REGEN_ENABLED`) at `FORGOTTEN_OUTFIT_SAY_CHANCE` (top of
@@ -391,10 +408,20 @@ living inside the Forever client's `Interface/AddOns/` path.
   select and Add zone -- the assignment appears with an X button and the
   item's count badge updates. Enter Stratholme unequipped -- the banner
   appears within about 1.5 s and auto-hides after 15 s; equip the item --
-  the banner disappears immediately. Banner click: with the banner up and
-  the item in your bags, click the banner body -- the item equips and the
-  gold "Click to equip:" line advances to the next missing item (or the
-  banner hides when the last one lands), with no
+  the banner disappears immediately. Dismissal stickiness: with the banner
+  up and the item still unequipped, click the X -- the banner stays hidden
+  across at least half a minute of the evaluation ticker (it used to
+  resurrect within a second); the 15 s auto-hide behaves the same, staying
+  hidden past the next ticker ticks. The dismissal ends when the situation
+  resolves: equip the item (nothing is missing), then unequip it -- the
+  banner shows again; and a new missing item in the same zone ends a
+  dismissal too. `/dfto test` with no real reminder pending: the sample
+  banner survives the ticker and auto-hides at 15 s (it used to be killed
+  about a second after appearing), and dismissing it does not silence a
+  later real reminder with the same content. Banner click: with the banner
+  up and the item in your bags, click the banner body -- the item equips
+  and the gold "Click to equip:" line advances to the next missing item
+  (or the banner hides when the last one lands), with no
   `ADDON_ACTION_FORBIDDEN`. Click during combat -- nothing happens and no
   error. An item parked in the bank: the click advances the wiring past it
   instead of equipping. Two trinkets assigned to one zone with both

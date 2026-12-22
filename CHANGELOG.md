@@ -14,6 +14,26 @@
   mounted, in or out of instances, in every place no other item covers.
   It joins the special cases pinned at the top of the zone picker.
 
+### Fixed
+
+- The reminder banner no longer stays up for an item the character is
+  wearing. Every evaluation now re-reads the worn equipment together with
+  the zone, and an equipment change schedules a short follow-up evaluation,
+  so a snapshot taken while an equip was still settling cannot keep the
+  banner claiming a missing item until some unrelated bag change happened
+  to refresh the set.
+
+- Dismissal sticks: the X button and the 15-second auto-hide are no longer
+  undone by the once-per-second evaluation re-check, which used to rebuild
+  and re-show the same reminder within a second of either hide. A dismissed
+  reminder returns only when its content changes, when nothing is missing
+  any more, or on a loading-screen zone change.
+
+- `/dfto test`'s sample banner is no longer hidden by the evaluation
+  re-check about a second after it appears; it now survives until its own
+  15-second auto-hide, and dismissing it does not silence a later real
+  reminder with the same content.
+
 ### Changed
 
 - The reminder banner titles itself "Dress for the occasion!" with no
