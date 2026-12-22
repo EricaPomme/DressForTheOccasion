@@ -1466,8 +1466,9 @@ local bannerSignature = nil
 -- the wiring stays nil and the banner goes inert; the user finishes manually.
 local bannerWiredID = nil
 local bannerAttempted = {}
--- What the shown banner lists (item names joined with "|", no click
--- wiring): the content a dismissal covers.
+-- What the shown banner covers (every missing item's name joined with
+-- "|", capped ones included, no click wiring): the content a dismissal
+-- covers.
 local bannerContent = nil
 -- The content of the last dismissal (X button or auto-hide). The
 -- evaluation ticker re-decides the banner every second, so without this
@@ -1479,6 +1480,17 @@ local bannerDismissedContent = nil
 -- not hide it, and dismissing it must not silence a later real reminder
 -- with the same content.
 local bannerIsTest = false
+-- The per-occasion display budget, keyed by itemID: how many times the
+-- banner has listed this item since the last loading-screen zone change.
+-- An exhausted item is dropped from the reminder -- it stays missing (the
+-- say and the assignment logic still see it); only the banner goes quiet
+-- about it. Session-local: /reload refills every budget.
+local bannerDisplayCount = {}
+-- The items the currently-shown banner has already spent budget for. A
+-- wiring-only rebuild or an item joining an already-shown banner must not
+-- spend the same display twice, and a spent item stays visible on the
+-- banner showing it instead of vanishing mid-display.
+local bannerCountedDisplay = {}
 
 -- Forward-declared: BuildBanner's click handler runs it, but the body needs
 -- EvaluateZoneState (defined below) for the not-in-bags path, so it is
@@ -1487,6 +1499,9 @@ local AttemptEquipBannerItem
 
 local BANNER_AUTO_HIDE_SECONDS = 15
 local BANNER_LINE_HEIGHT = 20
+-- How many times one item may be listed in the banner per occasion; a
+-- loading-screen zone change refills every item's budget.
+local BANNER_MAX_ITEM_DISPLAYS = 2
 
 -- recordDismissal: true when the hide is a user- or timer-driven dismissal
 -- (X button, auto-hide) that should cover the content it dismissed; nil or
@@ -1501,6 +1516,9 @@ local function HideBanner(recordDismissal)
     bannerSignature = nil
     bannerWiredID = nil
     bannerAttempted = {}
+    -- The display is over, so its items may spend budget again on the next
+    -- showing (up to the per-occasion cap).
+    bannerCountedDisplay = {}
     bannerDismissedContent = recordDismissal == true
         and bannerContent or nil
     if bannerFrame ~= nil then
@@ -1568,18 +1586,55 @@ local function ShowBanner(missingEntries, isTest)
         BuildBanner()
     end
 
-    -- The reminder content: what is missing, without the click wiring. A
-    -- dismissal covers this; a wiring change alone must not end one.
+    -- The reminder situation before the budget filter: this is what a
+    -- dismissal covers. The filter only shapes what the banner lists, so
+    -- it must not turn a dismissal of the whole situation into a fresh
+    -- appearance for the items still under cap.
+    local rawNames = {}
+    for _, record in ipairs(missingEntries) do
+        table.insert(rawNames, record.entry.name or "?")
+    end
+    local rawContent = table.concat(rawNames, "|")
+
+    -- The per-item display budget: an item listed BANNER_MAX_ITEM_DISPLAYS
+    -- times this occasion is dropped from the reminder. The items the shown
+    -- banner has already been counted for stay on it -- the cap must not
+    -- strip them mid-display -- and the test banner is exempt entirely: it
+    -- is synthetic and must not spend real budget.
+    if isTest ~= true then
+        local visible = {}
+        for _, record in ipairs(missingEntries) do
+            if record.itemID == nil
+                    or (bannerDisplayCount[record.itemID] or 0)
+                        < BANNER_MAX_ITEM_DISPLAYS
+                    or bannerCountedDisplay[record.itemID] then
+                table.insert(visible, record)
+            end
+        end
+        missingEntries = visible
+    end
+    if #missingEntries == 0 then
+        -- Everything missing is capped out and nothing is shown. A banner
+        -- still up always grandfathered its own items, so there is nothing
+        -- stale to hide here.
+        return
+    end
+
+    -- The displayed content: what the banner lists after the budget
+    -- filter, without the click wiring. A wiring change alone must not
+    -- end a dismissal.
     local names = {}
     for _, record in ipairs(missingEntries) do
         table.insert(names, record.entry.name or "?")
     end
     local content = table.concat(names, "|")
 
-    -- A dismissal sticks while the same content would be shown again: the
-    -- ticker re-decides every second and would otherwise resurrect the
-    -- dismissed banner within a second of the hide. New content ends it.
-    if not bannerFrame:IsShown() and content == bannerDismissedContent then
+    -- A dismissal sticks while the same situation would be shown again:
+    -- the ticker re-decides every second and would otherwise resurrect
+    -- the dismissed banner within a second of the hide. New content ends
+    -- it.
+    if not bannerFrame:IsShown()
+            and rawContent == bannerDismissedContent then
         return
     end
     bannerDismissedContent = nil
@@ -1611,10 +1666,22 @@ local function ShowBanner(missingEntries, isTest)
         return
     end
 
+    -- Spend one display per item for this showing: the filter above already
+    -- admitted everything still under cap, and bannerCountedDisplay keeps a
+    -- rebuild (a wiring advance, an item joining) from spending the same
+    -- display twice.
+    for _, record in ipairs(missingEntries) do
+        if record.itemID ~= nil and not bannerCountedDisplay[record.itemID] then
+            bannerCountedDisplay[record.itemID] = true
+            bannerDisplayCount[record.itemID] =
+                (bannerDisplayCount[record.itemID] or 0) + 1
+        end
+    end
+
     bannerGeneration = bannerGeneration + 1
     local generation = bannerGeneration
     bannerSignature = signature
-    bannerContent = content
+    bannerContent = rawContent
     bannerIsTest = isTest == true
 
     bannerFrame.titleText:SetText("Dress for the occasion!")
@@ -1905,6 +1972,10 @@ RegisterEvent("ZONE_CHANGED_NEW_AREA", function()
     -- transition, but the new zone is a fresh occasion -- an identical
     -- reminder there shows again via the re-checks below.
     HideBanner(false)
+    -- A fresh occasion also refills the per-item display budget: the cap
+    -- limits how often one item repeats within an occasion, not how many
+    -- occasions it may nag about.
+    bannerDisplayCount = {}
     ScheduleZoneRecheck()
 end)
 
@@ -2059,12 +2130,26 @@ slashCmdList.DRESSFORTHEOCCASION = function(msg)
         if #missing == 0 then
             print("  reminders for this zone: (none)")
         else
-            local names = {}
+            -- Split by display budget: a capped item stays missing but the
+            -- banner stops listing it until a zone change refills.
+            local shown = {}
+            local capped = {}
             for _, record in ipairs(missing) do
-                table.insert(names, record.entry.name or "?")
+                if (bannerDisplayCount[record.itemID] or 0)
+                        >= BANNER_MAX_ITEM_DISPLAYS then
+                    table.insert(capped, record.entry.name or "?")
+                else
+                    table.insert(shown, record.entry.name or "?")
+                end
             end
             print("  reminders for this zone: "
-                .. table.concat(names, ", "))
+                .. (#shown > 0 and table.concat(shown, ", ")
+                    or "(all capped for this occasion)"))
+            if #capped > 0 then
+                print("  capped this occasion: "
+                    .. table.concat(capped, ", ")
+                    .. " - the budget refills on a zone change")
+            end
         end
     elseif command == "test" then
         ShowTestBanner()

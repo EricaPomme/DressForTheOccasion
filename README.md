@@ -39,7 +39,9 @@ the modern `C_Item` / `C_Container` / `C_Map` API.
 - When you enter or spawn into a configured zone without the item equipped,
   a large warning banner appears at the top of the screen -- one line per
   missing item, auto-hiding after 15 seconds, dismissable with its X button,
-  and it clears itself the moment you equip the item.
+  and it clears itself the moment you equip the item. Within one occasion an
+  item is reminded about at most twice by default; riding through a loading
+  screen into another zone refills the count.
 - Only equips when you tell it to: the banner never acts on its own, but
   clicking it equips the wired item from your bags -- one click per item,
   the wiring advancing through the reminder sequence (the gold

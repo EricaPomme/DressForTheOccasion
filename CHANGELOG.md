@@ -14,6 +14,13 @@
   mounted, in or out of instances, in every place no other item covers.
   It joins the special cases pinned at the top of the zone picker.
 
+- A per-item display budget for the reminder banner: within one occasion
+  an item is listed in at most `BANNER_MAX_ITEM_DISPLAYS` (2) banners, and
+  riding through a loading-screen zone change refills every budget with
+  the new occasion. Capped items stay missing -- the secret say and the
+  zone matching still see them -- but the banner stops listing them, and
+  `/dfto debug` reports what is capped.
+
 ### Fixed
 
 - The reminder banner no longer stays up for an item the character is

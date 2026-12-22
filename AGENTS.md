@@ -258,7 +258,21 @@ living inside the Forever client's `Interface/AddOns/` path.
   `/dfto test` never wires (its sample entry has no itemID); the sample
   banner is exempt from the ticker's hide path and sets no dismissal
   marker, while a real reminder shown by `/dfto test` behaves exactly like
-  the real one.
+  the real one. A per-item display budget caps repetition within one
+  occasion: an item is listed in at most `BANNER_MAX_ITEM_DISPLAYS` (2)
+  banners between loading-screen zone changes, which refill every budget
+  together with the fresh occasion. Counting is per item and per
+  continuous showing -- a wiring advance or an item joining an
+  already-shown banner never spends the same display twice, and the items
+  a shown banner was counted for stay on it instead of vanishing
+  mid-display. A capped item is filtered out of the reminder: it stays
+  missing (the say and the assignment logic still see it, and
+  `/dfto debug` reports capped items on their own line), only the banner
+  goes quiet about it; with every missing item capped the banner does not
+  show. A dismissal still records the whole situation (the names joined
+  before the filter), so a capped item dropping out of the display cannot
+  turn a dismissal into a fresh appearance for the rest. The
+  `/dfto test` sample never spends budget.
 - **The secret say**: on `PLAYER_REGEN_DISABLED`, when the current zone has
   a configured item that is not equipped, one roll per combat entry (flag
   reset on `PLAYER_REGEN_ENABLED`) at `FORGOTTEN_OUTFIT_SAY_CHANCE` (top of
@@ -415,7 +429,16 @@ living inside the Forever client's `Interface/AddOns/` path.
   hidden past the next ticker ticks. The dismissal ends when the situation
   resolves: equip the item (nothing is missing), then unequip it -- the
   banner shows again; and a new missing item in the same zone ends a
-  dismissal too. `/dfto test` with no real reminder pending: the sample
+  dismissal too. Display budget: the resolve-and-regress cycle above
+  spends the item's `BANNER_MAX_ITEM_DISPLAYS` (2) budget -- a third
+  resolve-and-regress within the same occasion stays silent, and
+  `/dfto debug` lists the item under "capped this occasion"; riding
+  through a loading screen to another zone and back refills the budget
+  and the banner nags again. Two missing items with one capped: the
+  banner lists only the item still under budget, and a capped item stays
+  on a banner already showing it until the banner hides rather than
+  vanishing the moment it hits the cap. `/dfto test` with no real
+  reminder pending: the sample
   banner survives the ticker and auto-hides at 15 s (it used to be killed
   about a second after appearing), and dismissing it does not silence a
   later real reminder with the same content. Banner click: with the banner
