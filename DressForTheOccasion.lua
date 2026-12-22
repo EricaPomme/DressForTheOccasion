@@ -636,8 +636,7 @@ end
 -- The live subzone match key: the lowered minimap subzone name when it can
 -- carry a reminder -- outdoors, non-empty, and not also the current
 -- zone-level name (the matcher's gate, see the block comment below). Nil
--- when subzone matching is off. Also returns the original-case subzone
--- text for display.
+-- when subzone matching is off.
 local function GetLiveSubZoneKey()
     if IsInInstance() == true then
         return nil
@@ -651,18 +650,7 @@ local function GetLiveSubZoneKey()
         or (rawZoneName ~= nil and string.lower(rawZoneName) == lowerSub) then
         return nil
     end
-    return lowerSub, subZoneText
-end
-
--- The place name the banner titles with: the subzone when the subzone
--- matching path is live -- the player is standing in that subzone -- else
--- the resolved zone name.
-local function GetBannerZoneLabel()
-    local _, subZoneText = GetLiveSubZoneKey()
-    if subZoneText ~= nil then
-        return subZoneText
-    end
-    return currentZoneName
+    return lowerSub
 end
 
 -- Items configured for the current zone that the character is not wearing.
@@ -1549,7 +1537,7 @@ local function BuildBanner()
     bannerFrame = frame
 end
 
-local function ShowBanner(missingEntries, zoneName)
+local function ShowBanner(missingEntries)
     if bannerFrame == nil then
         BuildBanner()
     end
@@ -1580,8 +1568,7 @@ local function ShowBanner(missingEntries, zoneName)
     for _, record in ipairs(missingEntries) do
         table.insert(names, record.entry.name or "?")
     end
-    local signature = table.concat(names, "|") .. "#" .. tostring(zoneName)
-        .. "#" .. tostring(bannerWiredID)
+    local signature = table.concat(names, "|") .. "#" .. tostring(bannerWiredID)
     if bannerFrame:IsShown() and signature == bannerSignature then
         return
     end
@@ -1590,8 +1577,7 @@ local function ShowBanner(missingEntries, zoneName)
     local generation = bannerGeneration
     bannerSignature = signature
 
-    bannerFrame.titleText
-        :SetText("Dress for the occasion! (" .. zoneName .. ")")
+    bannerFrame.titleText:SetText("Dress for the occasion!")
 
     local width = bannerFrame.titleText:GetStringWidth() + 70
     for index, record in ipairs(missingEntries) do
@@ -1647,9 +1633,8 @@ local function EvaluateZoneState()
         return
     end
     local missing = GetMissingReminderItems()
-    local zoneLabel = GetBannerZoneLabel()
-    if #missing > 0 and zoneLabel ~= nil and zoneLabel ~= "" then
-        ShowBanner(missing, zoneLabel)
+    if #missing > 0 then
+        ShowBanner(missing)
     elseif bannerFrame ~= nil and bannerFrame:IsShown() then
         -- Guarded so the evaluation ticker's repeat runs do not re-hide
         -- an already hidden banner every second.
@@ -1746,15 +1731,8 @@ end
 local combatSayUsed = false
 
 local function ShowTestBanner()
-    -- Refresh first so the label and the missing list reflect right now.
+    -- Refresh first so the missing list reflects right now.
     UpdateCurrentZone()
-    local zoneName = GetBannerZoneLabel()
-    if zoneName == nil or zoneName == "" then
-        zoneName = GetRealZoneText()
-    end
-    if zoneName == nil or zoneName == "" then
-        zoneName = "the current zone"
-    end
     -- Prefer real configured reminders so the test reflects reality; fall
     -- back to the classic example so the banner is never empty.
     local missing = GetMissingReminderItems()
@@ -1764,7 +1742,7 @@ local function ShowTestBanner()
         missing = { { itemID = nil,
             entry = { name = "Argent Dawn Commission" } } }
     end
-    ShowBanner(missing, zoneName)
+    ShowBanner(missing)
 end
 
 local function PrintHelp()

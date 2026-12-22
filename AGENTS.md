@@ -222,9 +222,7 @@ living inside the Forever client's `Interface/AddOns/` path.
   map's rule for phased duplicates.
 - **Reminder banner** shows when the current zone has a configured item the
   character is not wearing: top centre, `FULLSCREEN_DIALOG` strata, one
-  line per missing item (hyperlink for colour when cached), titled with the
-  subzone while the subzone matching path is live (e.g. "Booty Bay") and
-  the zone name otherwise, auto-hides
+  line per missing item (hyperlink for colour when cached), auto-hides
   after 15 s, X button, hidden on loading-screen zone changes. The body
   takes clicks and is wired to the first not-yet-attempted missing item in
   the alphabetical sequence -- that line reads "Click to equip:" in gold,
@@ -243,8 +241,7 @@ living inside the Forever client's `Interface/AddOns/` path.
   Identical-content evaluations
   return early *before* bumping the hide-timer generation -- reordering
   that would cancel the pending auto-hide without scheduling a new one.
-  `/dfto test` titles with the same rule and never wires (its sample entry
-  has no itemID).
+  `/dfto test` never wires (its sample entry has no itemID).
 - **The secret say**: on `PLAYER_REGEN_DISABLED`, when the current zone has
   a configured item that is not equipped, one roll per combat entry (flag
   reset on `PLAYER_REGEN_ENABLED`) at `FORGOTTEN_OUTFIT_SAY_CHANCE` (top of

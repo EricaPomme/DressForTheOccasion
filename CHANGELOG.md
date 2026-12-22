@@ -14,6 +14,12 @@
   mounted, in or out of instances, in every place no other item covers.
   It joins the special cases pinned at the top of the zone picker.
 
+### Changed
+
+- The reminder banner titles itself "Dress for the occasion!" with no
+  location in the title. Matching is unchanged, and a reminder can now
+  fire in places the client reports no name for.
+
 ## Version 1.2.0 - 2026-12-20
 
 ### Added - 1.2.0
