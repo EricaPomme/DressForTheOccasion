@@ -2,13 +2,14 @@
 
 ## Table of Contents
 
+- [Version 1.3.0](#version-130---2026-12-22)
 - [Version 1.2.0](#version-120---2026-12-20)
 - [Version 1.1.0](#version-110---2026-12-20)
 - [Version 1.0.0](#version-100---2026-12-20)
 
-## Recent Changes
+## Version 1.3.0 - 2026-12-22
 
-### Added
+### Added - 1.3.0
 
 - **\<Mounted\>** special case: an item assigned to it is suggested while
   mounted, in or out of instances, in every place no other item covers.
@@ -21,7 +22,7 @@
   zone matching still see them -- but the banner stops listing them, and
   `/dfto debug` reports what is capped.
 
-### Fixed
+### Fixed - 1.3.0
 
 - The reminder banner no longer stays up for an item the character is
   wearing. Every evaluation now re-reads the worn equipment together with
@@ -41,7 +42,7 @@
   15-second auto-hide, and dismissing it does not silence a later real
   reminder with the same content.
 
-### Changed
+### Changed - 1.3.0
 
 - The reminder banner titles itself "Dress for the occasion!" with no
   location in the title. Matching is unchanged, and a reminder can now
